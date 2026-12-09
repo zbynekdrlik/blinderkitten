@@ -1,0 +1,72 @@
+# Builds BlinderKitten 1.0.1b99 (the version on songs-snv) with our patches from bk-patch/ (#19).
+# Only BlinderKitten.exe is replaced on the machine: the DLLs of the official 1.0.1b99 install stay.
+name: BlinderKitten build
+
+on:
+  push:
+    paths: ["bk-patch/**", ".github/workflows/bk-build.yml"]
+  pull_request:
+    paths: ["bk-patch/**", ".github/workflows/bk-build.yml"]
+  workflow_dispatch:
+
+env:
+  BK_TAG: 1.0.1b99
+  JUCE_SHA: d8b1e81eca9bd52a2f0e0783f687f991fa084a7f  # norbertrostaing/JUCE develop-local at 1.0.1b99
+
+jobs:
+  windows:
+    runs-on: windows-2022
+    steps:
+      - name: Keep line endings as stored (the patch has CRLF hunks)
+        run: git config --global core.autocrlf false
+
+      - uses: actions/checkout@v4
+        with:
+          path: ours
+
+      - uses: actions/checkout@v4
+        with:
+          repository: norbertrostaing/BlinderKitten
+          ref: ${{ env.BK_TAG }}
+          submodules: recursive
+          path: bk
+
+      - uses: actions/checkout@v4
+        with:
+          repository: norbertrostaing/JUCE
+          ref: ${{ env.JUCE_SHA }}
+          path: JUCE
+
+      - name: Apply patches
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd bk
+          for p in ../ours/bk-patch/*.patch; do
+            echo "applying $p"
+            git apply --check "$p"
+            git apply "$p"
+          done
+          git diff --stat
+
+      - uses: microsoft/setup-msbuild@v2
+
+      - name: Build
+        run: msbuild "bk/Builds/VisualStudio2022_CI/BlinderKitten.sln" /p:PreferredToolArchitecture=x64 /m /verbosity:minimal /p:Configuration=Release
+
+      - name: Check the exe
+        shell: bash
+        run: |
+          set -euo pipefail
+          exe=bk/Builds/VisualStudio2022_CI/x64/Release/App/BlinderKitten.exe
+          ls -l "$exe"
+          grep -c "Startup cuelist ID" "$exe"
+          sha256sum "$exe" | tee BlinderKitten.exe.sha256
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: BlinderKitten-${{ env.BK_TAG }}-newlevel
+          path: |
+            bk/Builds/VisualStudio2022_CI/x64/Release/App/BlinderKitten.exe
+            BlinderKitten.exe.sha256
+          if-no-files-found: error

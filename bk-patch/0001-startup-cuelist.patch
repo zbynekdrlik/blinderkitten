@@ -1,0 +1,153 @@
+From e198399d9e1acc06288788cf34f9d4164aa61029 Mon Sep 17 00:00:00 2001
+From: zbynekdrlik <noreply@users.noreply.github.com>
+Date: Wed, 9 Dec 2026 18:11:53 +0100
+Subject: [PATCH] Startup cuelist: start it without fade when the project
+ loads, hold DMX output until then
+
+---
+ Source/BKEngine.cpp                    | 33 ++++++++++++++++++++++++++
+ Source/BKEngine.h                      |  2 ++
+ Source/Brain.cpp                       |  3 +++
+ Source/Brain.h                         |  2 ++
+ Source/Common/DMX/device/DMXDevice.cpp |  3 +++
+ Source/Common/DMX/device/DMXDevice.h   |  3 +++
+ 6 files changed, 46 insertions(+)
+
+diff --git a/Source/BKEngine.cpp b/Source/BKEngine.cpp
+index 8346962..7324a62 100644
+--- a/Source/BKEngine.cpp
++++ b/Source/BKEngine.cpp
+@@ -141,6 +141,7 @@ BKEngine::BKEngine() :
+ 	multiThreadBrain = genericSettingsContainer.addIntParameter("MultiThread", "If enabled, creates the entered number of threads to process fixture channels",2,2,8);
+ 	multiThreadBrain->canBeDisabledByUser = true;
+ 	multiThreadBrain->setEnabled(false);
++	startupCuelistId = genericSettingsContainer.addIntParameter("Startup cuelist ID", "Cuelist started without fade as soon as the project is loaded. DMX output waits for it, so the lights keep their last state instead of blinking to black. 0 = none", 0, 0);
+ 
+ 	faderSelectionMode = virtualParamsContainer.addEnumParameter("Faders selection mode", "Single copies elements on only one element, column assign target to all elements in selected column");
+ 	faderSelectionMode->addOption("Single", "single")->addOption("Column", "column");
+@@ -663,6 +664,11 @@ void BKEngine::loadJSONDataInternalEngine(var data, ProgressTask* loadingTask)
+ {
+ 	Brain::getInstance()->loadingIsRunning = true;
+ 	Brain::getInstance()->stopThread(40);
++	// project settings are already loaded here, interfaces are not: hold their output from the first frame
++	if (startupCuelistId->intValue() > 0) {
++		DMXDevice::holdOutput = true;
++		LOG("DMX output held until startup cuelist " << startupCuelistId->intValue() << " runs");
++	}
+ 	//ProgressTask* moduleTask = loadingTask->addTask("Modules");
+ 	ProgressTask* iTask = loadingTask->addTask("Interfaces");
+ 	ProgressTask* fptTask = loadingTask->addTask("SubFixture Param Types");
+@@ -883,6 +889,33 @@ void BKEngine::loadJSONDataInternalEngine(var data, ProgressTask* loadingTask)
+ 	}
+ 
+ 	Brain::getInstance()->defaultValuesNeedRefresh = true;
++
++	if (DMXDevice::holdOutput) {
++		int id = startupCuelistId->intValue();
++		MessageManager::callAsync([id]() {
++			Cuelist* c = Brain::getInstance()->getCuelistById(id);
++			if (c == nullptr) {
++				LOGERROR("Startup cuelist " << id << " not found");
++				((BKEngine*)Engine::mainEngine)->releaseDMXHold();
++				return;
++			}
++			LOG("Starting startup cuelist " << id << " without fade");
++			c->userGo(0, 0);
++			// a few brain loops (20 ms each) so the cue and the default values reach every channel
++			Brain::getInstance()->dmxHoldReleaseLoops = 5;
++		});
++	}
++}
++
++void BKEngine::releaseDMXHold()
++{
++	if (!DMXDevice::holdOutput) return;
++	DMXDevice::holdOutput = false;
++	auto dmxInterfaces = InterfaceManager::getInterfacesOfType<DMXInterface>();
++	for (int i = 0; i < dmxInterfaces.size(); i++) {
++		if (dmxInterfaces[i]->dmxDevice != nullptr) dmxInterfaces[i]->dmxDevice->sendDMXValues();
++	}
++	LOG("DMX output released");
+ }
+ 
+ void BKEngine::childStructureChanged(ControllableContainer* cc)
+diff --git a/Source/BKEngine.h b/Source/BKEngine.h
+index be9dd8c..fbf415f 100644
+--- a/Source/BKEngine.h
++++ b/Source/BKEngine.h
+@@ -61,6 +61,7 @@ public:
+ 	IntParameter* tapTempoHistory;
+ 	IntParameter* defaultPresetId;
+ 	IntParameter* multiThreadBrain;
++	IntParameter* startupCuelistId;
+ 
+ 
+ 	ControllableContainer conductorInfosContainer;
+@@ -156,6 +157,7 @@ public:
+ 	void parameterValueChanged(Parameter* p);
+ 
+ 	void autoFillDefaultChannels();
++	void releaseDMXHold();
+ 
+ 	void showLabelAndTime();
+ 	Array<Cue*> selectedCues;
+diff --git a/Source/Brain.cpp b/Source/Brain.cpp
+index 5fa1948..848dbb6 100644
+--- a/Source/Brain.cpp
++++ b/Source/Brain.cpp
+@@ -134,6 +134,9 @@ void Brain::run() {
+     while(!threadShouldExit()) {
+         double begin = Time::getMillisecondCounterHiRes();
+         brainLoop();
++        if (dmxHoldReleaseLoops > 0 && dmxHoldReleaseLoops.fetch_sub(1) == 1) {
++            MessageManager::callAsync([]() { ((BKEngine*)Engine::mainEngine)->releaseDMXHold(); });
++        }
+         double end = Time::getMillisecondCounterHiRes();
+         double delta = end-begin;
+         if (delta < 20) {
+diff --git a/Source/Brain.h b/Source/Brain.h
+index 9819862..1539e56 100644
+--- a/Source/Brain.h
++++ b/Source/Brain.h
+@@ -132,6 +132,8 @@ public:
+     void run() override;
+     void brainLoop();
+     bool skipLoop = false;
++    // brain loops left before the held DMX output is released (startup cuelist), 0 = none pending
++    std::atomic<int> dmxHoldReleaseLoops{ 0 };
+ 
+     double TSBundles = 0;
+     CriticalSection usingLibraries;
+diff --git a/Source/Common/DMX/device/DMXDevice.cpp b/Source/Common/DMX/device/DMXDevice.cpp
+index d366858..5c8d935 100644
+--- a/Source/Common/DMX/device/DMXDevice.cpp
++++ b/Source/Common/DMX/device/DMXDevice.cpp
+@@ -96,8 +96,11 @@ void DMXDevice::setDMXValuesIn(int numChannels, uint8* values)
+ 	dmxDeviceListeners.call(&DMXDeviceListener::dmxDataInChanged, numChannels, values);
+ }
+ 
++std::atomic<bool> DMXDevice::holdOutput{ false };
++
+ void DMXDevice::sendDMXValues()
+ {
++	if (holdOutput) return;
+ 	if (!outputCC->enabled->boolValue()) return;
+ 	sendDMXValuesInternal();
+ }
+diff --git a/Source/Common/DMX/device/DMXDevice.h b/Source/Common/DMX/device/DMXDevice.h
+index 9263684..36d5cd6 100644
+--- a/Source/Common/DMX/device/DMXDevice.h
++++ b/Source/Common/DMX/device/DMXDevice.h
+@@ -39,6 +39,9 @@ public:
+ 	virtual void sendDMXValue(int channel, int value);
+ 	virtual void sendDMXRange(int startChannel, Array<int> values);
+ 	virtual void sendDMXValues();
++	// While true no device sends a frame (the buffers still fill): BKEngine holds the output
++	// while a project with a startup cuelist loads, so the lights do not blink to black.
++	static std::atomic<bool> holdOutput;
+ 	virtual void sendDMXValuesInternal() = 0;
+ 
+ 	void setDMXValuesIn(int numChannels, uint8* values);
+-- 
+2.43.0
+
