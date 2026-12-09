@@ -1,0 +1,247 @@
+diff --git a/BlinderKitten.jucer b/BlinderKitten.jucer
+index 3b29498..b1b5344 100644
+--- a/BlinderKitten.jucer
++++ b/BlinderKitten.jucer
+@@ -916,7 +916,7 @@
+     </GROUP>
+   </MAINGROUP>
+   <JUCEOPTIONS JUCE_STRICT_REFCOUNTEDPOINTER="1" JUCE_FLOAT_COLOURS="1" ORGANICUI_USE_SERVUS="0"
+-               ORGANICUI_USE_WEBSERVER="1" JUCE_IP_AND_PORT_DETECTION="1" JUCE_EXCLUSIVE_BINDING_BY_DEFAULT="1"
++               ORGANICUI_USE_WEBSERVER="1" ORGANICUI_USE_MCP="1" JUCE_IP_AND_PORT_DETECTION="1" JUCE_EXCLUSIVE_BINDING_BY_DEFAULT="1"
+                JUCE_ENABLE_BROADCAST_BY_DEFAULT="1" JUCE_ALLOW_SPECIAL_CHARS_IN_ADDRESS="1"/>
+   <EXPORTFORMATS>
+     <VS2019 targetFolder="Builds/VisualStudio2019" externalLibraries="Setupapi.lib&#10;Servus.lib&#10;dnssd.lib"
+diff --git a/JuceLibraryCode/AppConfig.h b/JuceLibraryCode/AppConfig.h
+index 5ca210b..93ed5fb 100644
+--- a/JuceLibraryCode/AppConfig.h
++++ b/JuceLibraryCode/AppConfig.h
+@@ -312,7 +312,7 @@
+ #endif
+ 
+ #ifndef    ORGANICUI_USE_MCP
+- //#define ORGANICUI_USE_MCP 0
++ #define   ORGANICUI_USE_MCP 1
+ #endif
+ 
+ #ifndef    ORGANICUI_USE_ASSISTANT
+diff --git a/Source/BKEngine.cpp b/Source/BKEngine.cpp
+index 7324a62..28e0bd4 100644
+--- a/Source/BKEngine.cpp
++++ b/Source/BKEngine.cpp
+@@ -22,6 +22,7 @@
+ // #include "Common/CommonIncludes.h"
+ 
+ #include "Brain.h"
++#include "BKMcp.h"
+ #include "UserInputManager.h"
+ #include "./Definitions/Interface/InterfaceManager.h"
+ #include "./Definitions/Interface/InterfaceIncludes.h"
+@@ -333,6 +334,10 @@ BKEngine::BKEngine() :
+ 	BKColorPicker::getInstance()->engine = this;
+ 	CuelistSheet::getInstance()->engine = this;
+ 
++#if ORGANICUI_USE_MCP
++	mcp.reset(new BKMcp(*this));
++#endif
++
+ 	// MIDIManager::getInstance(); //Trigger constructor, declare settings
+ 
+ 	// getAppSettings()->addChildControllableContainer(&defaultBehaviors);
+@@ -345,6 +350,10 @@ BKEngine::~BKEngine()
+ 
+ 	isClearing = true;
+ 
++#if ORGANICUI_USE_MCP
++	mcp.reset();
++#endif
++
+ #if JUCE_WINDOWS
+ 	//WindowsHooker::deleteInstance();
+ #endif
+diff --git a/Source/BKEngine.h b/Source/BKEngine.h
+index fbf415f..c38bf92 100644
+--- a/Source/BKEngine.h
++++ b/Source/BKEngine.h
+@@ -17,6 +17,9 @@
+  // #include "Module/ModuleIncludes.h"
+ 
+ class DMXChannelView;
++#if ORGANICUI_USE_MCP
++class BKMcp;
++#endif
+ 
+ struct geometryBreaks {
+ 	String name;
+@@ -32,6 +35,10 @@ public:
+ 	BKEngine();
+ 	~BKEngine();
+ 
++#if ORGANICUI_USE_MCP
++	std::unique_ptr<BKMcp> mcp; // MCP server for live editing (Preferences > MCP)
++#endif
++
+ 	//Global Settings
+ 	//ControllableContainer defaultBehaviors;
+ 	Brain* mainBrain;
+diff --git a/Source/BKMcp.h b/Source/BKMcp.h
+new file mode 100644
+index 0000000..fb1ab76
+--- /dev/null
++++ b/Source/BKMcp.h
+@@ -0,0 +1,156 @@
++/*
++  ==============================================================================
++
++    BKMcp.h
++    OrganicUI's MCP server for BlinderKitten (newlevel patch 0003), modeled on Chataigne's
++    ChataigneMcp: authenticated loopback HTTP (default http://127.0.0.1:42002/mcp) exposing
++    the whole project tree: browse, inspect, create, remove, duplicate, set values, batch, undo,
++    plus bk_configure (load JSON into an object) and bk_save.
++
++    The first time it is enabled it creates a Full Access client "claude" and writes its bearer
++    to %APPDATA%/BlinderKitten/MCP/claude.token (the only copy; delete the file and revoke the
++    client in Preferences > MCP > Clients to cut access).
++
++  ==============================================================================
++*/
++
++#pragma once
++#if ORGANICUI_USE_MCP
++
++class BKMcp : public ControllableContainer, public EngineListener, private juce::AsyncUpdater
++{
++public:
++    explicit BKMcp(Engine& e)
++        : ControllableContainer("MCP"), organic(registry, e), engine(e)
++    {
++        enabled = addBoolParameter("Enabled", "Allow authenticated MCP clients on this PC (loopback only) to read and edit the running show.", false);
++        port = addIntParameter("Port", "Loopback HTTP port of the MCP server.", 42002, 1, 65535);
++        status = addStringParameter("Status", "MCP connection status.", "Disabled");
++        status->setControllableFeedbackOnly(true);
++        status->isSavable = false;
++
++        organic.parameterCapabilities = [](Controllable*) { return (unsigned)organic::mcp::edit; };
++        organic.creationCapabilities = [](ControllableContainer*, const String&) { return (unsigned)organic::mcp::edit; };
++        organic.executionCapabilities = [](Controllable*) { return (unsigned)organic::mcp::control; };
++        organic.hasExecutableBehavior = [](ControllableContainer*) { return false; };
++
++        directory = juce::File::getSpecialLocation(juce::File::userApplicationDataDirectory).getChildFile("BlinderKitten/MCP");
++        try
++        {
++            permissions = std::make_unique<organic::mcp::Permissions>(directory.getChildFile("clients.json"));
++            server = std::make_unique<organic::mcp::Server>(registry, *permissions, "BlinderKitten", ProjectInfo::versionString);
++            connectionSettings = std::make_unique<organic::mcp::ConnectionSettings>(*permissions, *server, [this] { return port->intValue(); });
++            addChildControllableContainer(connectionSettings.get());
++            organic.documentInvalidated = [this] { if (server) server->invalidateDocument(); };
++        }
++        catch (const organic::mcp::Error& error) { status->setValue(String(error.what())); }
++        registerOperations();
++        engine.addEngineListener(this);
++        GlobalSettings::getInstance()->addChildControllableContainer(this);
++    }
++
++    ~BKMcp() override
++    {
++        if (server) server->stop();
++        if (connectionSettings) { removeChildControllableContainer(connectionSettings.get()); connectionSettings.reset(); }
++        cancelPendingUpdate();
++        engine.removeEngineListener(this);
++        if (auto* settings = GlobalSettings::getInstanceWithoutCreating()) settings->removeChildControllableContainer(this);
++    }
++
++    organic::mcp::Registry registry;
++    std::unique_ptr<organic::mcp::Permissions> permissions;
++    organic::mcp::OrganicProvider organic;
++    std::unique_ptr<organic::mcp::Server> server;
++    std::unique_ptr<organic::mcp::ConnectionSettings> connectionSettings;
++    BoolParameter* enabled;
++    IntParameter* port;
++    StringParameter* status;
++
++    void onContainerParameterChanged(Parameter* p) override
++    {
++        if ((p != enabled && p != port) || !server) return;
++        if (!enabled->boolValue()) { server->stop(); status->setValue("Disabled"); LOG("MCP disabled"); return; }
++        ensureClaudeToken();
++        auto result = server->start(port->intValue());
++        status->setValue(result.wasOk() ? "Listening at http://127.0.0.1:" + String(port->intValue()) + "/mcp" : result.getErrorMessage());
++        if (result.wasOk()) LOG("MCP listening at http://127.0.0.1:" << port->intValue() << "/mcp");
++        else LOGERROR("MCP failed to start: " << result.getErrorMessage());
++    }
++
++    void startLoadFile() override
++    {
++        if (server) server->invalidateDocument();
++        if (juce::MessageManager::getInstance()->isThisTheMessageThread()) organic.invalidateDocument(); else triggerAsyncUpdate();
++    }
++    void engineCleared() override { startLoadFile(); }
++
++private:
++    Engine& engine;
++    juce::File directory;
++
++    void handleAsyncUpdate() override { organic.invalidateDocument(); }
++
++    void ensureClaudeToken()
++    {
++        if (!permissions) return;
++        juce::File token = directory.getChildFile("claude.token");
++        if (token.existsAsFile()) return;
++        try
++        {
++            auto created = permissions->create("claude", organic::mcp::Access::full, true);
++            directory.createDirectory();
++            if (!token.replaceWithText(created.second)) { LOGERROR("MCP: could not write " << token.getFullPathName()); return; }
++            if (connectionSettings) connectionSettings->refreshClients(created.first.id);
++            LOG("MCP: client \"claude\" created, bearer in " << token.getFullPathName());
++        }
++        catch (const organic::mcp::Error& error) { LOGERROR("MCP: could not create the claude client: " << error.what()); }
++    }
++
++    void registerOperations()
++    {
++        using namespace organic::mcp;
++        auto add = [this](String name, String description, var input, unsigned capabilities,
++            std::function<var(const var&, Context&)> execute, std::function<void(const var&, const Context&)> prevalidate = {})
++        {
++            Operation op; op.name = name; op.description = description; op.input = input; op.output = openObjectSchema();
++            op.capabilities = capabilities; op.execute = execute; op.prevalidate = prevalidate; op.reversible = false; op.externalEffects = true;
++            registry.add(op);
++        };
++        add("bk_configure", "Load existing-format JSON (as in the .olga file) into an object, e.g. a whole cuelist, effect or MIDI mapping. Requires Full Access; not undoable.",
++            schema(object({{"handle", stringSchema()}, {"revision", integerSchema(1, INT32_MAX)}, {"data", openObjectSchema()}}), organic::mcp::array({"handle", "revision", "data"})), edit | advanced,
++            [this](const var& args, Context&)
++            {
++                auto* target = organic.container(args["handle"].toString());
++                target->loadJSONData(args["data"]);
++                engine.changed();
++                LOG("MCP bk_configure " << target->getControlAddress());
++                auto result = organic.describe(args["handle"].toString());
++                result.getDynamicObject()->setProperty("irreversibleEffects", true);
++                return result;
++            },
++            [this](const var& args, const Context& c)
++            {
++                if (c.grant.access != Access::full) throw Error(-32003, "Arbitrary serialized configuration requires Full Access");
++                if ((juce::int64)organic.describe(args["handle"].toString())["revision"] != (juce::int64)args["revision"]) throw Error(-32006, "Object changed since inspection");
++            });
++        add("bk_save", "Save the show to an absolute .olga path (existing files are replaced) and make it the current file.",
++            schema(object({{"path", stringSchema()}}), organic::mcp::array({"path"})), edit | files,
++            [this](const var& args, Context&)
++            {
++                auto file = juce::File(args["path"].toString());
++                auto result = engine.saveDocument(file);
++                if (result.failed()) throw Error(-32000, result.getErrorMessage());
++                engine.setFile(file);
++                LOG("MCP bk_save " << file.getFullPathName());
++                return object({{"saved", true}, {"path", file.getFullPathName()}});
++            },
++            [this](const var& args, const Context& c)
++            {
++                if (!juce::File::isAbsolutePath(args["path"].toString())) throw Error(-32602, "Use an absolute file path");
++                c.requireFile(juce::File(args["path"].toString()));
++            });
++    }
++};
++
++#endif

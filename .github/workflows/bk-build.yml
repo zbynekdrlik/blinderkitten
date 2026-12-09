@@ -67,6 +67,7 @@ jobs:
           ls -l "$exe"
           grep -c "Startup cuelist ID" "$exe"
           grep -c "Average colour" "$exe"
+          grep -c "bk_configure" "$exe"
           sha256sum "$exe" | tee BlinderKitten.exe.sha256
 
       - uses: actions/upload-artifact@v4
