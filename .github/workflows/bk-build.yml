@@ -53,12 +53,19 @@ jobs:
         run: |
           set -euo pipefail
           cd bk
-          for p in ../ours/bk-patch/*.patch; do
+          for p in ../ours/bk-patch/0*.patch; do
             echo "applying $p"
             git apply --check "$p"
             git apply "$p"
           done
           git diff --stat
+          # patches for the juce_simpleweb submodule (MCP needs Response::closeConnection)
+          for p in ../ours/bk-patch/simpleweb-*.patch; do
+            echo "applying $p to Modules/juce_simpleweb"
+            git -C Modules/juce_simpleweb apply --check "../../$p"
+            git -C Modules/juce_simpleweb apply "../../$p"
+          done
+          git -C Modules/juce_simpleweb diff --stat
 
       - uses: microsoft/setup-msbuild@v2
 
