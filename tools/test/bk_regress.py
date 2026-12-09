@@ -7,7 +7,7 @@ unpatched build and once with ours, then compare the two recordings.
     bk_regress.py settings <out BlinderKitten.settings> [--mcp]
     bk_regress.py record <BlinderKitten.exe> <show.olga> <out.json>
     bk_regress.py compare <baseline.json> <patched.json> [--tol N]
-    bk_regress.py startup <BlinderKitten.exe> <show.olga> <seconds>
+    bk_regress.py startup <BlinderKitten.exe> <show.olga> <seconds> [screenshot label]
     bk_regress.py mcp <BlinderKitten.exe> <show.olga>
 
 Scenario (from the show itself): every cuelist: go, wait until the fade has ended (no DMX
@@ -123,24 +123,32 @@ def unchanged(last, frames):
 
 
 def envelope(frames):
-    """frames: list of (port, universe, dmx). -> {"port/universe": [mins, maxs]}."""
-    env = {}
+    """frames: list of (port, universe, dmx). -> {"port/universe": [mins, maxs, steps]}, where
+    steps is the largest change between two frames in a row: how far apart two samplings of the
+    same signal can land."""
+    env, last = {}, {}
     for port, uni, dmx in frames:
         key = f"{port}/{uni}"
         if key not in env:
-            env[key] = [list(dmx), list(dmx)]
+            env[key] = [list(dmx), list(dmx), [0] * len(dmx)]
         else:
-            lo, hi = env[key]
+            lo, hi, st = env[key]
+            prev = last[key]
             for i, v in enumerate(dmx):
                 lo[i] = min(lo[i], v)
                 hi[i] = max(hi[i], v)
+                st[i] = max(st[i], abs(v - prev[i]))
+        last[key] = dmx
     return env
 
 
 def compare(base, patched, tol=4):
-    """-> list of difference strings (empty = same output)."""
+    """-> list of difference strings (empty = same output). A channel may differ by tol, or by
+    the largest frame-to-frame step BOTH builds recorded on it (the smaller one, so a channel
+    that is dead or still in one build keeps the plain tolerance): a fast effect peak sampled at
+    another moment (effect 31, run 48420898795: max 250 vs 255 with steps of 40)."""
     diffs = []
-    if not any(any(hi) for step in base.values() for _, hi in step.values()):
+    if not any(any(env[1]) for step in base.values() for env in step.values()):
         diffs.append("baseline never lit any channel: BK did not play the show")
     for name in sorted(set(base) | set(patched)):
         if name not in base or name not in patched:
@@ -149,11 +157,14 @@ def compare(base, patched, tol=4):
         a, b = base[name], patched[name]
         for key in sorted(set(a) | set(b)):
             if key not in a or key not in b:
-                if any(any(x) for x in (a.get(key) or b.get(key))):
+                if any(any(x) for x in (a.get(key) or b.get(key))[:2]):
                     diffs.append(f"{name} {key}: universe sent by one build only")
                 continue
+            sa = a[key][2] if len(a[key]) > 2 else [0] * len(a[key][0])
+            sb = b[key][2] if len(b[key]) > 2 else [0] * len(b[key][0])
             for which, (la, lb) in (("min", (a[key][0], b[key][0])), ("max", (a[key][1], b[key][1]))):
-                bad = [(i + 1, x, y) for i, (x, y) in enumerate(zip(la, lb)) if abs(x - y) > tol]
+                bad = [(i + 1, x, y) for i, (x, y) in enumerate(zip(la, lb))
+                       if abs(x - y) > max(tol, min(sa[i], sb[i]))]
                 if bad:
                     diffs.append(f"{name} {key} {which}: {len(bad)} channels differ, first {bad[:5]}")
     return diffs
@@ -219,7 +230,7 @@ def wait_for_output(socks, proc, timeout=180):
     end = time.time() + timeout
     while time.time() < end:
         if proc.poll() is not None:
-            raise SystemExit(f"BK exited with code {proc.returncode} before sending DMX")
+            raise SystemExit(f"BK exited with code {proc.returncode:#x} before sending DMX")
         if collect(socks, 1.0):
             return
     raise SystemExit(f"BK sent no Art-Net within {timeout} s")
@@ -261,11 +272,11 @@ def record(exe, show, out):
             for cmd in after:
                 osc.sendto(osc_message(*cmd), OSC_ADDR)
             wait_stable(socks)
-            lit = sum(1 for _, hi in env.values() for v in hi if v)
+            lit = sum(1 for e in env.values() for v in e[1] if v)
             print(f"{name}: settled {waited:.1f} s, recorded {rec:.1f} s, {len(env)} universes, "
                   f"{lit} channels lit", flush=True)
             if proc.poll() is not None:
-                raise SystemExit(f"BK exited with code {proc.returncode} during '{name}'")
+                raise SystemExit(f"BK exited with code {proc.returncode:#x} during '{name}'")
             result[name] = env
     finally:
         proc.kill()
@@ -275,19 +286,39 @@ def record(exe, show, out):
     print(f"recorded {len(result)} steps to {out}")
 
 
-def startup(exe, show, seconds):
+def bk_state(proc, label):
+    """Print whether BK still runs and its window titles (a dialog shows up as a title), and save
+    a screenshot to run/<label>.png, for the CI log and artifact."""
+    print(f"BK {'running' if proc.poll() is None else f'exited with code {proc.returncode:#x}'}", flush=True)
+    if os.name != "nt":
+        return
+    ps = ("Get-Process BlinderKitten -ErrorAction SilentlyContinue | Format-Table Id,Responding,MainWindowTitle -AutoSize; "
+          "Add-Type -AssemblyName System.Windows.Forms,System.Drawing; "
+          "$b=[System.Windows.Forms.Screen]::PrimaryScreen.Bounds; $bmp=New-Object System.Drawing.Bitmap $b.Width,$b.Height; "
+          "[System.Drawing.Graphics]::FromImage($bmp).CopyFromScreen($b.Location,[System.Drawing.Point]::Empty,$b.Size); "
+          f"$bmp.Save('run/{label}.png')")
+    subprocess.run(["powershell", "-NoProfile", "-Command", ps], check=True)
+
+
+def startup(exe, show, seconds, label):
+    """0 = no blink, 1 = blink to black before the first lit frame, 2 = BK sent no Art-Net at all
+    (no proof either way)."""
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
     from startup_frames import summary
     socks = open_sockets()
     proc = launch(exe, show)
     try:
         frames = collect(socks, seconds)
+        bk_state(proc, label)
     finally:
         proc.kill()
         proc.wait()
     main_uni = [dmx for p, _, dmx in frames if p == PORTS[0]]
     r = summary(main_uni)
     print(r)
+    if not main_uni:
+        print(f"BK sent no Art-Net on {PORTS[0]} in {seconds} s")
+        return 2
     return 1 if r["blink"] else 0
 
 
@@ -338,6 +369,9 @@ def mcp_check(exe, show):
             print("removed again: OK")
             return 0
         raise SystemExit("effect still there after organic_remove")
+    except BaseException:
+        bk_state(proc, "mcp")
+        raise
     finally:
         proc.kill()
         proc.wait()
@@ -364,7 +398,7 @@ def main(argv):
         print(f"{len(base)} steps compared, {len(diffs)} differences")
         return 1 if diffs else 0
     if cmd == "startup":
-        return startup(argv[1], argv[2], float(argv[3]))
+        return startup(argv[1], argv[2], float(argv[3]), argv[4] if len(argv) > 4 else "startup")
     if cmd == "mcp":
         return mcp_check(argv[1], argv[2])
     print(__doc__)

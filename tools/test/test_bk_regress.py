@@ -90,6 +90,22 @@ def test_envelope_min_max():
     env = r.envelope([(16454, 0, a), (16454, 0, b), (16455, 1, b)])
     assert env["16454/0"][0][:2] == [0, 20] and env["16454/0"][1][:2] == [50, 100]
     assert set(env) == {"16454/0", "16455/1"}
+    assert env["16454/0"][2][:2] == [50, 80] and env["16455/1"][2][:2] == [0, 0]
+
+
+def test_compare_allows_one_frame_step_on_a_fast_channel():
+    # effect 31: peak 250 in one build, 255 in the other, the channel moves 40 per frame
+    base = {"e": {"16454/0": [[0] * 512, [250] + [0] * 511, [40] + [0] * 511]}}
+    fast = {"e": {"16454/0": [[0] * 512, [255] + [0] * 511, [38] + [0] * 511]}}
+    assert r.compare(base, fast) == []
+    far = {"e": {"16454/0": [[0] * 512, [200] + [0] * 511, [38] + [0] * 511]}}
+    assert len(r.compare(base, far)) == 1  # 50 is more than one frame step
+    still = {"e": {"16454/0": [[0] * 512, [255] + [0] * 511, [0] * 512]}}
+    slow = {"e": {"16454/0": [[0] * 512, [250] + [0] * 511, [0] * 512]}}
+    assert len(r.compare(still, slow)) == 1  # a still channel keeps the plain tolerance
+    chase = {"e": {"16454/0": [[0] * 512, [255] + [0] * 511, [255] + [0] * 511]}}
+    dead = {"e": {"16454/0": [[0] * 512, [0] * 512, [0] * 512]}}
+    assert len(r.compare(chase, dead)) == 1  # a chase that went dark in one build is caught
 
 
 def step(lo, hi):

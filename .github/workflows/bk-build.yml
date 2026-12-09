@@ -118,6 +118,16 @@ jobs:
           name: BlinderKitten-${{ env.BK_TAG }}-newlevel
           path: run/patched
 
+      - name: Keep a crash dump of BlinderKitten.exe (Windows Error Reporting LocalDumps)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $k = "HKLM:\SOFTWARE\Microsoft\Windows\Windows Error Reporting\LocalDumps\BlinderKitten.exe"
+          New-Item -Path $k -Force | Out-Null
+          New-Item -ItemType Directory -Force -Path "$env:GITHUB_WORKSPACE\run\dumps" | Out-Null
+          Set-ItemProperty -Path $k -Name DumpFolder -Value "$env:GITHUB_WORKSPACE\run\dumps" -Type ExpandString
+          Set-ItemProperty -Path $k -Name DumpType -Value 1 -Type DWord
+
       - name: Runtime DLLs of the official install, next to both exes
         shell: bash
         run: |
@@ -161,7 +171,7 @@ jobs:
       - name: Startup cuelist, patched build does not blink (#19)
         if: ${{ !cancelled() && steps.shows.outcome == 'success' }}
         shell: bash
-        run: python tools/test/bk_regress.py startup run/patched/BlinderKitten.exe run/show_startup.olga 25
+        run: python tools/test/bk_regress.py startup run/patched/BlinderKitten.exe run/show_startup.olga 25 startup-patched
 
       - name: Startup, baseline does blink (proves the check catches it)
         if: ${{ !cancelled() && steps.shows.outcome == 'success' }}
@@ -169,8 +179,8 @@ jobs:
         run: |
           set -uo pipefail
           python tools/test/bk_regress.py settings "$APPDATA/BlinderKitten/BlinderKitten.settings"
-          python tools/test/bk_regress.py startup run/baseline/BlinderKitten.exe run/show_startup.olga 25
-          rc=$?
+          rc=0
+          python tools/test/bk_regress.py startup run/baseline/BlinderKitten.exe run/show_startup.olga 25 startup-baseline || rc=$?
           if [ "$rc" -ne 1 ]; then echo "expected a blink from the unpatched build, got exit $rc"; exit 1; fi
 
       - name: MCP answers (#21)
@@ -192,11 +202,23 @@ jobs:
           $bmp.Save("run/screen.png")
           Get-Process | Where-Object MainWindowTitle | Select-Object Name, MainWindowTitle | Format-Table -AutoSize
 
+      - name: Diagnostics (on failure)
+        if: failure()
+        shell: pwsh
+        run: |
+          Get-Process BlinderKitten -ErrorAction SilentlyContinue | Format-Table Id, Responding, MainWindowTitle -AutoSize
+          netstat -ano | Select-String ":4200[0-9] "
+          Get-WinEvent -FilterHashtable @{LogName = "Application"; Id = 1000, 1001, 1026} -MaxEvents 10 -ErrorAction SilentlyContinue |
+            Where-Object Message -Match "BlinderKitten" | Format-List TimeCreated, Id, Message
+          Get-ChildItem -Recurse "$env:APPDATA\BlinderKitten" -ErrorAction SilentlyContinue | Select-Object FullName, Length, LastWriteTime | Format-Table -AutoSize
+          Get-ChildItem run\dumps -ErrorAction SilentlyContinue | Format-Table Name, Length -AutoSize
+
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: regress-results
           path: |
             run/*.json
-            run/screen.png
+            run/*.png
+            run/dumps/*
           if-no-files-found: ignore
