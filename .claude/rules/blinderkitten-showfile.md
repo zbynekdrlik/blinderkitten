@@ -25,6 +25,12 @@ paths:
 - Tap tempo for effects is the MIDI mapping `tempo` (APC mini note 119). Its `FX` actions tap an
   id range (41-60). A new effect needs its id in a range there, plus `/beatByCycles`: the default
   of 1 cycle per beat is far too fast for slow effects.
-- LED bar brightness follows the multiplicator `led bary` (`/multiplicators/ledBary/multValue`,
-  fader "Sila led"). Old effects link their effect `/size` to it. Link the intensity param's
-  `/size` instead when the effect also draws colour curves, so the colours keep full strength.
+- LED effects in NewLevelChurch go **over the cue colour**. They are intensity-only, `Effect mode`
+  Relative (the default, so not saved), curve size 2, and the effect `/size` is linked to the
+  multiplicator `led bary` (fader "Sila led"). The fader sets effect strength, and 0 means no
+  effect. An Absolute effect with its own colours overrides the cue, and at master 0 it blacks
+  the bars. A colour effect (Duha) links only its added intensity param.
+- Page 1 virtual buttons sit over their faders: col 1 beams, col 2 PARs, cols 3-4 LED bars,
+  col 6 movements (speed fader). Some cells hold invisible buttons for missing cuelists; leave them.
+- Screen geometry on songs-snv changes when someone connects remotely. Take a fresh Snapshot
+  before every click.
