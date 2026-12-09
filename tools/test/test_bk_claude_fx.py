@@ -44,17 +44,40 @@ def linked(e):
     return [q for prm in params(e) for q in prm["parameters"] if q.get("controlMode") == 2]
 
 
-def test_led_intensity_follows_master(tmp_path):
+def effect_link(e):
+    return [q for q in e["parameters"] if q.get("controlMode") == 2]
+
+
+def test_led_effects_add_over_cue_colour(tmp_path):
+    """Like the show's LED effects: intensity only, Relative, master on the effect size."""
     out = run(tmp_path, show(master=0.25))
-    for fx_id in (201, 202, 203, 204, 205, 206, 211):
-        links = linked(effect(out, fx_id))
+    for fx_id in (202, 203, 204, 205, 206, 211):
+        e = effect(out, fx_id)
+        links = effect_link(e)
         assert len(links) == 1, fx_id
+        assert links[0]["controlAddress"] == "/size"
         assert links[0]["reference"]["value"] == fx.LED_MASTER
         assert links[0]["value"] == 0.25
-        owner = next(prm for prm in params(effect(out, fx_id)) if links[0] in prm["parameters"])
-        assert fx.val(owner, "/channelType") == fx.INT
+        assert [fx.val(prm, "/channelType") for prm in params(e)] == [fx.INT], fx_id
+        assert fx.val(params(e)[0], "/effectMode") == "Relative"
+        assert fx.val(params(e)[0], "/size") == 2.0
+
+
+def test_duha_links_only_its_intensity(tmp_path):
+    out = run(tmp_path, show(master=0.25))
+    e = effect(out, 201)
+    assert effect_link(e) == []
+    links = linked(e)
+    assert len(links) == 1 and links[0]["value"] == 0.25
+    owner = next(prm for prm in params(e) if links[0] in prm["parameters"])
+    assert fx.val(owner, "/channelType") == fx.INT
+    assert fx.val(owner, "/effectMode") == "Relative"
+
+
+def test_par_and_beam_effects_ignore_led_master(tmp_path):
+    out = run(tmp_path, show())
     for fx_id in (207, 208, 209, 210):
-        assert linked(effect(out, fx_id)) == [], fx_id
+        assert linked(effect(out, fx_id)) == [] and effect_link(effect(out, fx_id)) == [], fx_id
 
 
 def test_colour_curves_not_scaled(tmp_path):
@@ -92,3 +115,32 @@ def test_missing_master_fails(tmp_path):
 def test_missing_tempo_mapping_fails(tmp_path):
     with pytest.raises(SystemExit, match="tempo"):
         run(tmp_path, show(tempo=False))
+
+
+def vbutton(page, row, col, target_type=None, target=None):
+    ps = [fx.p("/pageNumber", page), fx.p("/rowNumber", row), fx.p("/colNumber", col)]
+    if target_type:
+        ps += [fx.p("/targetType", target_type), fx.p("/targetID", target)]
+    return {"parameters": ps, "type": "VirtualButton"}
+
+
+def test_buttons_move_to_page1_layout(tmp_path):
+    d = show()
+    foreign = vbutton(1, 1, 1, "Effect", 2)
+    d["virtualButton"]["items"] = [foreign, vbutton(3, 1, 1, "Effect", 201)]
+    out = run(tmp_path, d)
+    cells = {(fx.val(b, "/pageNumber"), fx.val(b, "/rowNumber"), fx.val(b, "/colNumber")): fx.val(b, "/targetID")
+             for b in out["virtualButton"]["items"]}
+    assert cells[(1, 1, 1)] == 2
+    assert (3, 1, 1) not in cells
+    for fx_id, (r, c) in fx.LAYOUT.items():
+        assert cells[(1, r, c)] == fx_id
+    assert len(cells) == len(fx.PACK) + 1
+
+
+def test_occupied_cell_fails(tmp_path):
+    d = show()
+    r, c = fx.LAYOUT[201]
+    d["virtualButton"]["items"] = [vbutton(1, r, c, None, 59)]
+    with pytest.raises(SystemExit, match="foreign button"):
+        run(tmp_path, d)
