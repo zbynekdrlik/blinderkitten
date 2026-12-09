@@ -98,7 +98,7 @@ def effect(fx_id, name, speed, rows):
                            "curves": {"items": rows}}}
 
 
-def rainbow(group, extra=()):
+def rainbow(extra=()):
     """R, G, B sines 120 degrees apart: a hue wheel spread over the group."""
     return [param(R, first=0.0), param(G, first=1 / 3), param(B, first=2 / 3),
             const(INT, 1.0), *extra]
@@ -108,7 +108,7 @@ NO_WAU = (const(W, 0.0), const(A, 0.0), const(UV, 0.0))
 
 # (id, name, speed in cycles/min, rows, button colour RGB 0-1)
 PACK = [
-    (201, "CL Duha", 8, [row(G_LEDBAR, rainbow(G_LEDBAR, NO_WAU))], (1.0, 0.3, 0.8)),
+    (201, "CL Duha", 8, [row(G_LEDBAR, rainbow(NO_WAU))], (1.0, 0.3, 0.8)),
     # comet: bright head, 25 % long fading tail, black elsewhere
     (202, "CL Kometa", 20, [row(G_LEDBAR, [param(INT),
                                            const(R, 1.0), const(G, 0.55), const(B, 0.15),
@@ -140,7 +140,7 @@ PACK = [
     # intensity only: runs over whatever colour the bars already have
     (211, "CL LED chase", 30, [row(G_LEDBAR, [param(INT)], curve="Chaser",
                                    chaser_fade=1.0, chaser_buddying=6)], (0.5, 0.5, 0.5)),
-    (207, "CL PAR duha", 6, [row(G_PARKY, rainbow(G_PARKY, (const(W, 0.0),)))], (1.0, 0.3, 0.8)),
+    (207, "CL PAR duha", 6, [row(G_PARKY, rainbow((const(W, 0.0),)))], (1.0, 0.3, 0.8)),
     # intensity only, like 211
     (208, "CL PAR chase", 30, [row(G_PARKY, [param(INT)], curve="Chaser", chaser_fade=0.5)],
      (0.5, 0.5, 0.5)),
