@@ -76,15 +76,16 @@ def emissive_material():
 
 
 def aluminium_material():
-    path = "/Game/M_VizAluminium"
+    path = "/Game/M_VizTruss"
     if unreal.EditorAssetLibrary.does_asset_exist(path):
         return unreal.load_asset(path)
     tools = unreal.AssetToolsHelpers.get_asset_tools()
-    m = tools.create_asset("M_VizAluminium", "/Game", unreal.Material, unreal.MaterialFactoryNew())
+    m = tools.create_asset("M_VizTruss", "/Game", unreal.Material, unreal.MaterialFactoryNew())
     mel = unreal.MaterialEditingLibrary
-    for prop, value, y in ((unreal.MaterialProperty.MP_BASE_COLOR, unreal.LinearColor(0.8, 0.8, 0.82, 1), 0),
-                           (unreal.MaterialProperty.MP_METALLIC, 1.0, 200),
-                           (unreal.MaterialProperty.MP_ROUGHNESS, 0.35, 300)):
+    # light silver-beige like the owner's truss; a little emissive so it shows in a dark room
+    for prop, value, y in ((unreal.MaterialProperty.MP_BASE_COLOR, unreal.LinearColor(0.75, 0.74, 0.65, 1), 0),
+                           (unreal.MaterialProperty.MP_EMISSIVE_COLOR, unreal.LinearColor(0.08, 0.08, 0.07, 1), 100),
+                           (unreal.MaterialProperty.MP_ROUGHNESS, 0.6, 300)):
         if isinstance(value, float):
             e = mel.create_material_expression(m, unreal.MaterialExpressionConstant, -400, y)
             e.set_editor_property("r", value)
@@ -179,7 +180,7 @@ def build():
             item["light"] = spot_light(where + unreal.Vector(0, 0, 20), unreal.Rotator(0, 90, 0), 3.0,
                                        fx["name"] + " beam")
         elif k in ("wash", "spot"):
-            rot = unreal.Rotator(0, fx["aim"], 180)  # roll, pitch, yaw: hang, aim at the stage
+            rot = unreal.Rotator(0, fx["aim"], fx.get("yaw", 180))  # roll, pitch, yaw (180: towards the stage)
             item["body"] = mesh("Cylinder", where, unreal.Vector(0.2, 0.2, 0.25), fx["name"])
             item["light"] = spot_light(where, rot, 25.0 if k == "wash" else 15.0, fx["name"] + " light")
         elif k == "bar":
@@ -187,7 +188,7 @@ def build():
             for i in range(n):
                 px = where + unreal.Vector(0, (i - (n - 1) / 2) * 5.5, 0)
                 item["pixels"].append(mesh("Cube", px, unreal.Vector(0.05, 0.05, 0.05), f"{fx['name']} px{i + 1}"))
-            item["light"] = spot_light(where + unreal.Vector(0, 0, 10), unreal.Rotator(0, 90, 0), 40.0,
+            item["light"] = spot_light(where + unreal.Vector(10, 0, 0), unreal.Rotator(0, 0, 0), 40.0,
                                        fx["name"] + " wash")
         elif k == "hazer":
             item["body"] = fog

@@ -167,20 +167,24 @@ ROWS = {"bar": (0.5, 0.0, 0), "head": (1.5, 0.0, 0), "wash": (3.0, 5.0, -60),
         "spot": (4.5, 5.0, -60), "hazer": (0.0, 0.0, 0)}
 WIDTH = 12.0
 # real rig pieces (owner, #14): an aluminium truss gate on the floor, 6.5 m wide and 2 m high,
-# GATE_Y m towards the audience; the BK group in MOUNT hangs on its top bar, aimed MOUNT_AIM degrees.
+# behind the stage (GATE_Y < 0); the BK group in MOUNT sits on its top bar and shines straight at the
+# viewer (yaw 0 = facing the audience). Owner: show only these PARs, the LED bars and the beams (+ haze);
+# he moves them himself in Unreal.
 # The other fixtures of the mounted group's types are not in the rig: the viewer leaves them out.
-GATE_Y = 3.0
+GATE_Y = -1.5
 STRUCTURES = [{"name": "branka hlinik", "kind": "gate", "width": 6.5, "height": 2.0, "y": GATE_Y}]
-MOUNT = {"PARKY hlinik": "branka hlinik"}
-MOUNT_AIM = -30
+# group 9 "PARKY" misses PAR 9-10 (#1): the 8 PARs are "PARKY vzadu" + "PARKY hore"
+MOUNT = {"branka hlinik": ("PARKY vzadu", "PARKY hore")}
+MOUNT_AIM = 0
+SHOW_KINDS = ("head", "bar", "hazer")  # shown besides the mounted group
 
 
 def mount(fixtures, tkeys, groups):
     """Place the MOUNT groups on their structures; drop the rest of their fixture types."""
     by_name = {s["name"]: s for s in STRUCTURES}
     mounted_types, keep = set(), []
-    for gname, sname in MOUNT.items():
-        ids = groups.get(gname, set())
+    for sname, gnames in MOUNT.items():
+        ids = set().union(*(groups.get(g, set()) for g in gnames))
         on = [f for f in fixtures if f["id"] in ids]
         if not on:
             continue
@@ -189,10 +193,13 @@ def mount(fixtures, tkeys, groups):
         for i, f in enumerate(on):
             f["pos"] = [round(-st["width"] / 2 + step * (i + 0.5), 2), st["y"], st["height"]]
             f["aim"] = MOUNT_AIM
+            f["yaw"] = 0
             f["mounted"] = True
         mounted_types |= {tkeys[f["id"]] for f in on}
+    if not mounted_types:  # no MOUNT group in this show: keep every fixture
+        return fixtures
     for f in fixtures:
-        if f.pop("mounted", False) or tkeys[f["id"]] not in mounted_types:
+        if f.pop("mounted", False) or (f["kind"] in SHOW_KINDS and tkeys[f["id"]] not in mounted_types):
             keep.append(f)
     return keep
 
@@ -303,7 +310,7 @@ def main(src, dst_olga, project_dir):
     unis = universes(d, patch)
     groups = bk_groups(d)
     fixtures = mount(viewer_patch(patch, types, unis), {p[0]: p[2] for p in patch}, groups)
-    used = {s for g, s in MOUNT.items() if groups.get(g)}
+    used = {s for s, gs in MOUNT.items() if any(groups.get(g) for g in gs)}
     write_project(project_dir, fixtures, len(unis), [s for s in STRUCTURES if s["name"] in used])
     add_sacn(d, unis)
     with open(dst_olga, "w", encoding="utf-8") as f:

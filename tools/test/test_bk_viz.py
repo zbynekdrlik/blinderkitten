@@ -196,13 +196,13 @@ def rigged_show():
     d["fixture"]["items"] += [fixture(61, "PAR 2", "/par_Generic_", "/hlavneSVETLA", 416),
                               fixture(64, "PAR 5", "/par_Generic_", "/hlavneSVETLA", 440),
                               fixture(65, "PAR 6", "/par_Generic_", "/hlavneSVETLA", 448)]
-    d["group"] = {"items": [group(10, "PARKY hlinik", 64, 65), group(21, "ALL", 1, 1000)]}
+    d["group"] = {"items": [group(7, "PARKY vzadu", 64, 64), group(17, "PARKY hore", 65, 65), group(21, "ALL", 1, 1000)]}
     return d
 
 
 def test_group_members_follow_thru_ranges():
     g = v.bk_groups(rigged_show())
-    assert g["PARKY hlinik"] == {64, 65}
+    assert g["PARKY vzadu"] == {64} and g["PARKY hore"] == {65}
     assert {60, 61, 64, 65, 21, 22, 80} <= g["ALL"]
 
 
@@ -216,3 +216,18 @@ def test_mounted_group_hangs_on_the_gate_and_hides_the_rest_of_its_type(tmp_path
     xs = sorted(fx[i]["pos"][0] for i in (64, 65))
     assert xs[0] < 0 < xs[1] and -3.25 < xs[0] and xs[1] < 3.25  # spread inside the uprights
     assert all(fx[i]["pos"][1] == v.GATE_Y and fx[i]["pos"][2] == 2.0 for i in (64, 65))
+
+
+def test_gate_stands_behind_the_stage_and_its_pars_aim_forward(tmp_path):
+    _, fx, _ = run(tmp_path, rigged_show())
+    assert v.GATE_Y < 0  # behind the stage line, towards the back wall
+    assert all(fx[i]["aim"] == 0 and fx[i]["yaw"] == 0 for i in (64, 65))  # straight at the viewer
+
+
+def test_only_pars_bars_beams_and_haze_are_shown(tmp_path):
+    d = rigged_show()
+    d["fixtureType"]["items"].append(ftype("Spot", [ch(1, "dimmer", "intensity")]))
+    d["fixture"]["items"].append(fixture(1, "Spot 1", "/spot", "/hlavneSVETLA", 142))
+    _, fx, _ = run(tmp_path, d)
+    assert 1 not in fx
+    assert {21, 22, 80, 64, 65} <= set(fx)
