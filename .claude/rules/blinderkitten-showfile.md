@@ -34,10 +34,16 @@ paths:
   col 6 movements (speed fader). Some cells hold invisible buttons for missing cuelists; leave them.
 - Screen geometry on songs-snv changes when someone connects remotely. Take a fresh Snapshot
   before every click.
-- QLC+ visualiser (`tools/bk_qlc.py`): BK feeds it over sACN unicast 127.0.0.1:5568 through
-  `pass_through` targets on each real interface, because Resolume owns Art-Net 6454.
-  QLC+ only accepts E1.31 framing vector 2 (data); a wrong vector is dropped silently.
-- QLC+ windows are GPU-drawn: Snapshot, PrintWindow and Windows Graphics Capture all return
-  white. For a check, start QLC+ with `$env:QT_OPENGL='software'`: 2D View and DMX View then
-  capture, but 3D View stays black. Restart it without the variable for the operator.
+- Unreal visualiser (`tools/bk_viz.py`, project `E:\NewLevelChurchViz` on songs-snv): BK feeds it
+  over sACN unicast 127.0.0.1:5568 through `pass_through` targets on each real interface, because
+  Resolume owns Art-Net 6454. sACN needs E1.31 framing vector 2 (data).
+- QLC+ was dropped: its window is white on the real screen too, not only in captures.
+  Normal Snapshot captures GPU apps on songs-snv (Unreal, Resolume, the Epic launcher).
+- The Epic Games Launcher window is blank on songs-snv unless started with `-opengl`.
+- Unreal's sACN input keeps the last frame of a higher-priority source after it stops. After a
+  `sacn_send.py ... 200` test, restart the editor before you judge BK's own output.
+- Drive the open Unreal editor by writing Python to `Content/Python/viz_cmd.py` (no BOM: use
+  `[IO.File]::WriteAllText`, not `Set-Content -Encoding utf8`). The result is in
+  `Saved/Logs/NewLevelChurchViz.log` under `[viz] cmd`.
+- Unreal 5.8 Python names differ from the C++ ones: fog uses `enable_volumetric_fog`.
 - `.olga` changes for the visualiser must be additions only: diff the JSON before loading.

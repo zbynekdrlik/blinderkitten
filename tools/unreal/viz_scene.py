@@ -17,6 +17,11 @@ PORT_GUID = "5A1C0DE0B1D64B7C9E0F0B1A2C3D4E5F"  # same as bk_viz.PORT_GUID
 FPS = 30.0
 M = 100.0  # Unreal units per metre
 LOG = "[viz]"
+# brightness: light intensity at full DMX, per kind; emissive gain of pixels and bodies; camera exposure
+LIGHT = {"head": 20000.0, "wash": 8000.0, "spot": 8000.0, "bar": 8000.0}
+PIXEL_GAIN = 10.0
+BODY_GAIN = 5.0
+EXPOSURE_BIAS = 6.0
 
 _state = {}
 
@@ -91,7 +96,7 @@ def environment():
     fog = spawn(unreal.ExponentialHeightFog, unreal.Vector(0, 0, 0), label="viz haze")
     f = fog.component
     f.set_editor_property("fog_density", 0.02)
-    f.set_editor_property("volumetric_fog", True)
+    f.set_editor_property("enable_volumetric_fog", True)
     f.set_editor_property("volumetric_fog_extinction_scale", 2.0)
     sky = spawn(unreal.SkyLight, unreal.Vector(0, 0, 800), label="viz ambient")
     sky.light_component.set_intensity(0.05)
@@ -101,7 +106,7 @@ def environment():
     s.set_editor_property("override_auto_exposure_method", True)
     s.set_editor_property("auto_exposure_method", unreal.AutoExposureMethod.AEM_MANUAL)
     s.set_editor_property("override_auto_exposure_bias", True)
-    s.set_editor_property("auto_exposure_bias", 10.0)
+    s.set_editor_property("auto_exposure_bias", EXPOSURE_BIAS)
     pp.set_editor_property("settings", s)
     return fog
 
@@ -182,18 +187,18 @@ def apply(item, lk):
     if fx["kind"] == "bar":
         px = lk["pixels"]
         for mid, (pr, pg, pb) in zip(item["mids"], px):
-            mid.set_vector_parameter_value("Color", unreal.LinearColor(pr * 40, pg * 40, pb * 40, 1))
+            mid.set_vector_parameter_value("Color", unreal.LinearColor(pr * PIXEL_GAIN, pg * PIXEL_GAIN, pb * PIXEL_GAIN, 1))
         n = max(1, len(px))
         r, g, b = (sum(c[k] for c in px) / n for k in range(3))
         peak = max(r, g, b)
         i, (r, g, b) = (peak, (r / peak, g / peak, b / peak)) if peak > 0 else (0.0, (1.0, 1.0, 1.0))
     c = light.spot_light_component
     c.set_light_color(unreal.LinearColor(r, g, b, 1))
-    c.set_intensity(i * (200000.0 if fx["kind"] == "head" else 60000.0))
+    c.set_intensity(i * LIGHT[fx["kind"]])
     if fx["kind"] == "head":
         light.set_actor_rotation(unreal.Rotator(0, 90 - lk["tilt"], lk["pan"]), False)
     if item.get("body_mid") is not None:
-        item["body_mid"].set_vector_parameter_value("Color", unreal.LinearColor(r * i * 5, g * i * 5, b * i * 5, 1))
+        item["body_mid"].set_vector_parameter_value("Color", unreal.LinearColor(r * i * BODY_GAIN, g * i * BODY_GAIN, b * i * BODY_GAIN, 1))
 
 
 def tick(_delta):
@@ -222,3 +227,17 @@ def start():
     ue.set_level_viewport_camera_info(unreal.Vector(1800, 0, 350), unreal.Rotator(0, -8, 180))
     _state["handle"] = unreal.register_slate_post_tick_callback(tick)
     log(f"live: universes {_state['universes']} from port {PORT_GUID}")
+
+
+def stop():
+    if _state.get("handle") is not None:
+        unreal.unregister_slate_post_tick_callback(_state["handle"])
+        _state["handle"] = None
+
+
+def restart():
+    """Rebuild from fixtures.json and the current viz_look/viz_scene code."""
+    import importlib
+    stop()
+    importlib.reload(viz_look)
+    importlib.reload(importlib.import_module("viz_scene")).start()
