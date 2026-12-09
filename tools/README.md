@@ -47,3 +47,8 @@ with a negative base value.
 5. Save the file in BlinderKitten (File > Save), then run
    `roundtrip.py TEST_before.olga TEST.olga`. It lists every parameter
    BlinderKitten did not keep.
+
+## Tests
+
+`python3 -m pytest tools/test/test_bk_claude_fx.py` checks the generator on a
+synthetic showfile: LED links, plain buttons, tap tempo, missing master.
