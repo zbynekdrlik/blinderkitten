@@ -75,6 +75,44 @@ def emissive_material():
     return m
 
 
+def aluminium_material():
+    path = "/Game/M_VizAluminium"
+    if unreal.EditorAssetLibrary.does_asset_exist(path):
+        return unreal.load_asset(path)
+    tools = unreal.AssetToolsHelpers.get_asset_tools()
+    m = tools.create_asset("M_VizAluminium", "/Game", unreal.Material, unreal.MaterialFactoryNew())
+    mel = unreal.MaterialEditingLibrary
+    for prop, value, y in ((unreal.MaterialProperty.MP_BASE_COLOR, unreal.LinearColor(0.8, 0.8, 0.82, 1), 0),
+                           (unreal.MaterialProperty.MP_METALLIC, 1.0, 200),
+                           (unreal.MaterialProperty.MP_ROUGHNESS, 0.35, 300)):
+        if isinstance(value, float):
+            e = mel.create_material_expression(m, unreal.MaterialExpressionConstant, -400, y)
+            e.set_editor_property("r", value)
+        else:
+            e = mel.create_material_expression(m, unreal.MaterialExpressionConstant3Vector, -400, y)
+            e.set_editor_property("constant", value)
+        mel.connect_material_property(e, "", prop)
+    mel.recompile_material(m)
+    unreal.EditorAssetLibrary.save_asset(path)
+    return m
+
+
+TRUSS = 0.29  # square aluminium truss, metres
+
+
+def gate(st, mat):
+    """Two uprights and a top bar, standing on the floor, centred across the stage."""
+    w, h, y = st["width"], st["height"], st["y"]
+    t = TRUSS
+    parts = [(loc(-w / 2 + t / 2, y, h / 2), unreal.Vector(t, t, h)),
+             (loc(w / 2 - t / 2, y, h / 2), unreal.Vector(t, t, h)),
+             (loc(0, y, h - t / 2), unreal.Vector(t, w, t))]  # Unreal X = depth, Y = across
+    for i, (where, size) in enumerate(parts):
+        a = mesh("Cube", where, size, f"{st['name']} {('left', 'right', 'top')[i]}")
+        a.static_mesh_component.set_mobility(unreal.ComponentMobility.STATIC)
+        a.static_mesh_component.set_material(0, mat)
+
+
 def spot_light(where, rot, cone, label):
     a = spawn(unreal.SpotLight, where, rot, label)
     c = a.spot_light_component
@@ -124,6 +162,12 @@ def build():
         fixtures = json.load(f)
     mat = emissive_material()
     fog = environment()
+    spath = os.path.join(HERE, "structures.json")
+    if os.path.exists(spath):
+        with open(spath, encoding="utf-8") as f:
+            for st in json.load(f):
+                if st["kind"] == "gate":
+                    gate(st, aluminium_material())
     rig = []
     for fx in fixtures:
         x, y, z = fx["pos"]

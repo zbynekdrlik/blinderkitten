@@ -182,3 +182,37 @@ def test_look_head_with_separate_fine_channels(tmp_path):
     lk = viz_look.look(fx[22], {1: frame({360: 128, 362: 0, 361: 255, 363: 255})})
     assert lk["pan"] == pytest.approx((128 * 256) / 65535 * 540 - 270)
     assert lk["tilt"] == pytest.approx(135.0)
+
+
+def group(gid, name, first, last):
+    sel = {"parameters": [{"value": first, "controlAddress": "/id"}, {"value": True, "controlAddress": "/thru"},
+                          {"value": last, "controlAddress": "/lastID"}], "niceName": "Selection"}
+    return {"parameters": [{"value": gid, "controlAddress": "/id"}], "niceName": f"{gid} - {name}",
+            "containers": {"selections": {"items": [sel]}}}
+
+
+def rigged_show():
+    d = show()
+    d["fixture"]["items"] += [fixture(61, "PAR 2", "/par_Generic_", "/hlavneSVETLA", 416),
+                              fixture(64, "PAR 5", "/par_Generic_", "/hlavneSVETLA", 440),
+                              fixture(65, "PAR 6", "/par_Generic_", "/hlavneSVETLA", 448)]
+    d["group"] = {"items": [group(10, "PARKY hlinik", 64, 65), group(21, "ALL", 1, 1000)]}
+    return d
+
+
+def test_group_members_follow_thru_ranges():
+    g = v.bk_groups(rigged_show())
+    assert g["PARKY hlinik"] == {64, 65}
+    assert {60, 61, 64, 65, 21, 22, 80} <= g["ALL"]
+
+
+def test_mounted_group_hangs_on_the_gate_and_hides_the_rest_of_its_type(tmp_path):
+    _, fx, proj = run(tmp_path, rigged_show())
+    # PAR 1 and PAR 2 share the type of the mounted PARs but are not on the gate: not shown
+    assert 60 not in fx and 61 not in fx
+    assert {21, 22, 80, 64, 65} <= set(fx)
+    gate = json.loads((proj / "Content" / "Python" / "structures.json").read_text(encoding="utf-8"))
+    assert gate == [{"name": "branka hlinik", "kind": "gate", "width": 6.5, "height": 2.0, "y": v.GATE_Y}]
+    xs = sorted(fx[i]["pos"][0] for i in (64, 65))
+    assert xs[0] < 0 < xs[1] and -3.25 < xs[0] and xs[1] < 3.25  # spread inside the uprights
+    assert all(fx[i]["pos"][1] == v.GATE_Y and fx[i]["pos"][2] == 2.0 for i in (64, 65))
