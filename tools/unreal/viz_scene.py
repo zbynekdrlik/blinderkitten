@@ -22,6 +22,8 @@ LIGHT = {"head": 20000.0, "wash": 8000.0, "spot": 8000.0, "bar": 8000.0}
 PIXEL_GAIN = 10.0
 BODY_GAIN = 5.0
 EXPOSURE_BIAS = 6.0
+# work light so the room, gate and fixtures show when the rig is dark (the sky light captures a black scene)
+WORK_LIGHT = 8.0
 
 _state = {}
 
@@ -139,6 +141,9 @@ def environment():
     f.set_editor_property("volumetric_fog_extinction_scale", 2.0)
     sky = spawn(unreal.SkyLight, unreal.Vector(0, 0, 800), label="viz ambient")
     sky.light_component.set_intensity(0.05)
+    work = spawn(unreal.DirectionalLight, unreal.Vector(0, 0, 1000), unreal.Rotator(0, -35, 180), label="viz work light")
+    work.light_component.set_editor_property("mobility", unreal.ComponentMobility.MOVABLE)  # no lighting build
+    work.light_component.set_intensity(WORK_LIGHT)
     pp = spawn(unreal.PostProcessVolume, unreal.Vector(0, 0, 0), label="viz exposure")
     pp.set_editor_property("unbound", True)
     s = pp.settings
