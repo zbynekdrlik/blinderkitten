@@ -87,7 +87,7 @@ def test_short_name_matches_bk_addresses():
 def test_pixel_bar_heads_skip_the_total_colour_block(tmp_path):
     _, _, defs = run(tmp_path, show())
     bar = defs["BlinderKitten-LED-Wall-3px.qxf"]
-    assert bar.find("f:Type", NS).text == "LED Bar (Pixels)"
+    assert bar.find("f:Type", NS).text == "LED Bar (Beams)"
     heads = [[int(c.text) for c in h] for h in bar.findall("f:Mode/f:Head", NS)]
     assert heads == [list(range(9, 15)), list(range(15, 21)), list(range(21, 27))]
     assert bar.find("f:Physical/f:Layout", NS).get("Width") == "3"
@@ -149,3 +149,36 @@ def test_unknown_interface_fails(tmp_path):
     d["fixture"]["items"].append(fixture(5, "X", "/par_Generic_", "/nowhere", 1))
     with pytest.raises(SystemExit, match="unknown DMX interfaces"):
         run(tmp_path, d)
+
+
+def group(gid, name, first, last):
+    sel = {"parameters": [{"value": first, "controlAddress": "/id"}, {"value": True, "controlAddress": "/thru"},
+                          {"value": last, "controlAddress": "/lastID"}]}
+    return {"niceName": f"{gid} - {name}", "containers": {"selections": {"items": [sel]}}}
+
+
+def rigged_show():
+    d = show()
+    d["fixture"]["items"].append(fixture(61, "PAR 2", "/par_Generic_", "/hlavneSVETLA", 416))
+    d["group"] = {"items": [group(7, "PARKY vzadu", 60, 60), group(13, "LED BAR", 80, 80),
+                            group(6, "Beam SNV", 21, 21), group(21, "ALL", 1, 1000)]}
+    return d
+
+
+def test_only_the_owners_lights_are_shown(tmp_path):
+    _, ws, _ = run(tmp_path, rigged_show())
+    ids = {int(f.find("w:ID", NS).text) for f in ws.findall("w:Engine/w:Fixture", NS)}
+    assert ids == {60, 21, 80}  # PAR 2 is in no shown group
+    assert {i.get("ID") for i in ws.findall("w:Engine/w:Monitor/w:FxItem", NS)} == {"60", "21", "80"}
+
+
+def test_fixtures_have_the_shehds_size(tmp_path):
+    _, _, defs = run(tmp_path, show())
+
+    def dims(name):
+        d = defs[name].find("f:Physical/f:Dimensions", NS)
+        return int(d.get("Width")), int(d.get("Height")), int(d.get("Depth"))
+
+    assert dims("BlinderKitten-LED-Wall-3px.qxf") == (980, 82, 88)  # 1 m LED bar
+    assert dims("BlinderKitten-PAR-Generic.qxf") == (200, 265, 115)  # flat PAR
+    assert dims("BlinderKitten-Beam-230.qxf") == (343, 537, 239)  # 230 W beam head

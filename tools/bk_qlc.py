@@ -39,6 +39,11 @@ GROUPS = {"color": "Colour", "cTC": "Colour", "colorCtrl": "Colour", "backColor"
           "gobo2Rot": "Gobo", "prism": "Prism", "prism1": "Prism", "prismRot": "Prism",
           "prism1Rot": "Prism", "zoom": "Beam", "focus": "Beam", "frost": "Beam",
           "haze": "Intensity", "": "Nothing"}
+# owner (#17): show only these BK groups (when the show has them): the 8 PARs, the LED bars, the beams
+SHOW_GROUPS = ("PARKY vzadu", "PARKY hore", "LED BAR", "Beam SNV")
+# body size in mm, (width, height, depth), from QLC+'s own Shehds definitions of the same lights:
+# LED Wall Wash 18x18W (1 m bar, 18 pixels), LED Flat Par 18x18W, 230W LED Beam Moving Head
+SIZE = {"LED Bar (Beams)": (980, 82, 88), "Color Changer": (200, 265, 115), "Moving Head": (343, 537, 239)}
 
 
 def val(item, addr):
@@ -68,6 +73,27 @@ def bk_types(d):
             chans.append((val(c, "/dmxChannel"), ctype, val(c, "/resolution") == "16bits"))
         types["/" + short_name(t["niceName"])] = (t["niceName"], sorted(chans))
     return types
+
+
+def bk_groups(d):
+    """group name (without its "N - " prefix) -> set of fixture ids, from the group selections."""
+    out = {}
+    for g in d.get("group", {}).get("items", []):
+        ids = set()
+        for sel in g.get("containers", {}).get("selections", {}).get("items", []):
+            first = val(sel, "/id")
+            if first is None:
+                continue
+            last = val(sel, "/lastID") if val(sel, "/thru") else first
+            ids.update(range(first, (last or first) + 1))
+        out[re.sub(r"^\d+ - ", "", g.get("niceName", ""))] = ids
+    return out
+
+
+def shown(patch, groups):
+    """The patch entries in SHOW_GROUPS; the whole patch when the show has none of them."""
+    ids = set().union(*(groups.get(g, set()) for g in SHOW_GROUPS))
+    return [p for p in patch if p[0] in ids] if ids else patch
 
 
 def bk_patch(d):
@@ -122,7 +148,7 @@ def fixture_kind(chans, heads):
     if {"pan", "tilt"} & kinds:
         return "Moving Head"
     if heads:
-        return "LED Bar (Pixels)"
+        return "LED Bar (Beams)"
     if "haze" in kinds:
         return "Hazer"
     if "red" in kinds:
@@ -172,9 +198,10 @@ def qxf(model, chans):
     lines.append(" </Mode>")
     width = len(heads) or 1
     pan = ' PanMax="540" TiltMax="270"' if kind == "Moving Head" else ' PanMax="0" TiltMax="0"'
-    lens = {"Moving Head": (2, 4), "LED Bar (Pixels)": (15, 15)}.get(kind, (25, 25))
+    lens = {"Moving Head": (2, 4), "LED Bar (Beams)": (15, 15)}.get(kind, (25, 25))
+    w, h, dpt = SIZE.get(kind, (300, 300, 300))
     lines.append(" <Physical>\n  <Bulb Type=\"LED\" Lumens=\"0\" ColourTemperature=\"0\"/>\n"
-                 f"  <Dimensions Weight=\"5\" Width=\"{1000 if heads else 300}\" Height=\"300\" Depth=\"300\"/>\n"
+                 f"  <Dimensions Weight=\"5\" Width=\"{w}\" Height=\"{h}\" Depth=\"{dpt}\"/>\n"
                  f"  <Lens Name=\"Other\" DegreesMin=\"{lens[0]}\" DegreesMax=\"{lens[1]}\"/>\n"
                  f"  <Focus Type=\"{'Head' if kind == 'Moving Head' else 'Fixed'}\"{pan}/>\n"
                  f"  <Layout Width=\"{width}\" Height=\"1\"/>\n </Physical>")
@@ -194,15 +221,21 @@ def place(patch, types):
     for fx in patch:
         kind = fixture_kind(types[fx[2]][1], layout(types[fx[2]][1])[1])
         by_kind.setdefault(kind, []).append(fx)
-    rows = {  # kind: (y, z, x rotation): bars and heads stand on the floor, the rest hang
-        "LED Bar (Pixels)": (0, 2000, 180), "Moving Head": (0, 3000, 180),
-        "Color Changer": (5000, 5000, 0), "Dimmer": (5000, 6500, 0), "Hazer": (0, 1000, 0)}
+    # kind: (y = height, z = depth from the back of the stage, x rotation, row width), all in mm.
+    # QLC+ 3D (as in its 3D demo): YPos 80 is on the floor, XRot 0 points down, 180 up.
+    # The PARs hang at 2 m on the 6.5 m gate at the back (#14) and the bars stand on the stage, both
+    # shining at the audience (XRot 90 = forward); the beams stand on the stage pointing up.
+    # LED bars are "LED Bar (Beams)": QLC+ draws one beam per head on a bar body of the declared width.
+    rows = {"Color Changer": (2000, 300, 80, 6500), "LED Bar (Beams)": (80, 1500, 90, 10000),
+            "Moving Head": (80, 2500, 180, 8000), "Dimmer": (3000, 300, 0, 10000),
+            "Hazer": (80, 300, 0, 10000)}
     pos = {}
     for kind, fxs in by_kind.items():
-        y, z, rot = rows.get(kind, (0, 1000, 0))
-        step = 12000 / (len(fxs) + 1)
+        y, z, rot, width = rows.get(kind, (80, 1000, 0, 10000))
+        step = width / len(fxs)
+        x0 = 6000 - width / 2 + step / 2  # centred on the 12 m grid
         for i, fx in enumerate(sorted(fxs, key=lambda f: f[0])):
-            pos[fx[0]] = (round(step * (i + 1)), y, z, rot)
+            pos[fx[0]] = (round(x0 + step * i), y, z, rot)
     return pos
 
 
@@ -225,7 +258,7 @@ def qxw(patch, types, unis, names):
                      f"   <Universe>{unis[itf]}</Universe>\n   <Address>{addr - 1}</Address>\n"
                      f"   <Channels>{n}</Channels>\n  </Fixture>")
     lines.append('  <Monitor DisplayMode="1" ShowLabels="1">\n   <ChannelStyle>0</ChannelStyle>\n'
-                 '   <ValueStyle>0</ValueStyle>\n   <Grid Width="12" Height="6" Depth="8" Units="0"/>')
+                 '   <ValueStyle>0</ValueStyle>\n   <Grid Width="12" Height="6" Depth="8" Units="0" POV="1"/>')
     for fid, (x, y, z, rot) in sorted(place(patch, types).items()):
         r = f' XRot="{rot}"' if rot else ""
         lines.append(f'   <FxItem ID="{fid}" XPos="{x}" YPos="{y}" ZPos="{z}"{r}/>')
@@ -277,7 +310,8 @@ def main(src, dst_olga, dst_qxw, fixtures_dir):
     unknown = {p[2] for p in patch} - set(types)
     if unknown:
         sys.exit(f"fixtures use unknown fixture types: {sorted(unknown)}")
-    unis = universes(d, patch)
+    unis = universes(d, patch)  # from the whole patch: QLC+ universe n reads BK sACN universe n + 1
+    patch = shown(patch, bk_groups(d))
     names = {"/" + short_name(i["niceName"]): i["niceName"] for i in d["interfaces"]["items"]}
     os.makedirs(fixtures_dir, exist_ok=True)
     for tkey in sorted({p[2] for p in patch}):
