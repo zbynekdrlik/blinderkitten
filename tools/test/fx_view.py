@@ -37,7 +37,8 @@ def px(fr, u, base):
     return RAMP[min(9, m * 10 // 256)], c
 
 
-rows = [r for r in map(json.loads, open('fxtest.jsonl')) if r['fx'] == fx]
+with open('fxtest.jsonl') as fh:
+    rows = [r for r in map(json.loads, fh) if r['fx'] == fx]
 for k, fr in enumerate(rows):
     if k % every:
         continue

@@ -17,7 +17,8 @@ def ch(fr, u, a):
     return int(h[i:i + 2], 16) if len(h) >= i + 2 else 0
 
 
-rows = [r for r in map(json.loads, open('fxtest.jsonl')) if r['fx'] == fx]
+with open('fxtest.jsonl') as fh:
+    rows = [r for r in map(json.loads, fh) if r['fx'] == fx]
 heads = []
 for fr in rows:
     pixels = [max(ch(fr, u, a + 12 + p * 6 + k) for k in range(4))

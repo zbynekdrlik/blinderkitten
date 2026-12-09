@@ -7,8 +7,10 @@ usage: roundtrip.py written.olga saved.olga
 import json
 import sys
 
-a = json.load(open(sys.argv[1], encoding='utf-8'))
-b = json.load(open(sys.argv[2], encoding='utf-8'))
+with open(sys.argv[1], encoding='utf-8') as fh:
+    a = json.load(fh)
+with open(sys.argv[2], encoding='utf-8') as fh:
+    b = json.load(fh)
 
 
 def v(i, k):

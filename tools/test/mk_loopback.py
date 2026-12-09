@@ -11,7 +11,8 @@ import json
 import sys
 
 PORT = 16454
-d = json.load(open(sys.argv[1], encoding='utf-8'))
+with open(sys.argv[1], encoding='utf-8') as fh:
+    d = json.load(fh)
 
 
 def walk(o, fn):
@@ -29,7 +30,7 @@ for idx, it in enumerate(d['interfaces']['items']):
     if '"/dmxType"' in s:
         hosts, ports = [], []
 
-        def fix(o):
+        def fix(o, hosts=hosts, ports=ports, idx=idx):
             if o.get('controlAddress') == '/remoteHost':
                 hosts.append(o['value'])
                 o['value'] = '127.0.0.1'
@@ -39,7 +40,7 @@ for idx, it in enumerate(d['interfaces']['items']):
         walk(it, fix)
         if not ports:
             # the default port is not saved: add it next to every remoteHost
-            def add(o):
+            def add(o, ports=ports, idx=idx):
                 ps = o.get('parameters')
                 if isinstance(ps, list) and any(p.get('controlAddress') == '/remoteHost' for p in ps):
                     ps.append({'value': PORT + idx, 'hexMode': False, 'controlAddress': '/remotePort'})
@@ -54,4 +55,5 @@ for idx, it in enumerate(d['interfaces']['items']):
         else:
             ps.insert(0, {'value': False, 'controlAddress': '/enabled'})
         print('midi disabled', it['niceName'])
-json.dump(d, open(sys.argv[2], 'w', encoding='utf-8'), ensure_ascii=False)
+with open(sys.argv[2], 'w', encoding='utf-8') as fh:
+    json.dump(d, fh, ensure_ascii=False)
