@@ -50,3 +50,6 @@ paths:
 - OSC cuelist control: `/cuelist/<id>/go`, `/off`, `/htplevel <float>`, `/grandmaster <float>`.
 - Unreal 5.8 Python names differ from the C++ ones: fog uses `enable_volumetric_fog`.
 - `.olga` changes for the visualiser must be additions only: diff the JSON before loading.
+- songs-snv renders nothing while its laptop lid is closed and no display is connected, so
+  captures come out black. Owner decision (#12): turn on the RustDesk virtual display when
+  needed. There is no dummy plug and no extra driver, so the Resolume/ProPresenter outputs stay as they are.
