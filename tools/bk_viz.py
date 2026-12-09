@@ -75,6 +75,21 @@ def bk_patch(d):
     return out
 
 
+def bk_groups(d):
+    """group name (without its "N - " prefix) -> set of fixture ids, from the group selections."""
+    out = {}
+    for g in d.get("group", {}).get("items", []):
+        ids = set()
+        for sel in g.get("containers", {}).get("selections", {}).get("items", []):
+            first = val(sel, "/id")
+            if first is None:
+                continue
+            last = val(sel, "/lastID") if val(sel, "/thru") else first
+            ids.update(range(first, (last or first) + 1))
+        out[re.sub(r"^\d+ - ", "", g.get("niceName", ""))] = ids
+    return out
+
+
 def is_viz(name):
     return name.startswith(VIZ_PREFIXES)
 
@@ -151,6 +166,35 @@ def channel_map(flat, idxs):
 ROWS = {"bar": (0.5, 0.0, 0), "head": (1.5, 0.0, 0), "wash": (3.0, 5.0, -60),
         "spot": (4.5, 5.0, -60), "hazer": (0.0, 0.0, 0)}
 WIDTH = 12.0
+# real rig pieces (owner, #14): an aluminium truss gate on the floor, 6.5 m wide and 2 m high,
+# GATE_Y m towards the audience; the BK group in MOUNT hangs on its top bar, aimed MOUNT_AIM degrees.
+# The other fixtures of the mounted group's types are not in the rig: the viewer leaves them out.
+GATE_Y = 3.0
+STRUCTURES = [{"name": "branka hlinik", "kind": "gate", "width": 6.5, "height": 2.0, "y": GATE_Y}]
+MOUNT = {"PARKY hlinik": "branka hlinik"}
+MOUNT_AIM = -30
+
+
+def mount(fixtures, tkeys, groups):
+    """Place the MOUNT groups on their structures; drop the rest of their fixture types."""
+    by_name = {s["name"]: s for s in STRUCTURES}
+    mounted_types, keep = set(), []
+    for gname, sname in MOUNT.items():
+        ids = groups.get(gname, set())
+        on = [f for f in fixtures if f["id"] in ids]
+        if not on:
+            continue
+        st = by_name[sname]
+        step = st["width"] / len(on)
+        for i, f in enumerate(on):
+            f["pos"] = [round(-st["width"] / 2 + step * (i + 0.5), 2), st["y"], st["height"]]
+            f["aim"] = MOUNT_AIM
+            f["mounted"] = True
+        mounted_types |= {tkeys[f["id"]] for f in on}
+    for f in fixtures:
+        if f.pop("mounted", False) or tkeys[f["id"]] not in mounted_types:
+            keep.append(f)
+    return keep
 
 
 def viewer_patch(patch, types, unis):
@@ -232,7 +276,7 @@ def engine_ini(n_universes):
             "bDeveloperMode=False\n")
 
 
-def write_project(root, fixtures, n_universes):
+def write_project(root, fixtures, n_universes, structures=()):
     os.makedirs(os.path.join(root, "Config"), exist_ok=True)
     py = os.path.join(root, "Content", "Python")
     os.makedirs(py, exist_ok=True)
@@ -242,6 +286,8 @@ def write_project(root, fixtures, n_universes):
         f.write(engine_ini(n_universes))
     with open(os.path.join(py, "fixtures.json"), "w", encoding="utf-8") as f:
         json.dump(fixtures, f, indent=1, ensure_ascii=False)
+    with open(os.path.join(py, "structures.json"), "w", encoding="utf-8") as f:
+        json.dump(list(structures), f, indent=1, ensure_ascii=False)
     for name in ("init_unreal.py", "viz_look.py", "viz_scene.py"):
         shutil.copy(os.path.join(HERE, "unreal", name), os.path.join(py, name))
 
@@ -255,8 +301,10 @@ def main(src, dst_olga, project_dir):
     if unknown:
         sys.exit(f"fixtures use unknown fixture types: {sorted(unknown)}")
     unis = universes(d, patch)
-    fixtures = viewer_patch(patch, types, unis)
-    write_project(project_dir, fixtures, len(unis))
+    groups = bk_groups(d)
+    fixtures = mount(viewer_patch(patch, types, unis), {p[0]: p[2] for p in patch}, groups)
+    used = {s for g, s in MOUNT.items() if groups.get(g)}
+    write_project(project_dir, fixtures, len(unis), [s for s in STRUCTURES if s["name"] in used])
     add_sacn(d, unis)
     with open(dst_olga, "w", encoding="utf-8") as f:
         json.dump(d, f, ensure_ascii=False)
