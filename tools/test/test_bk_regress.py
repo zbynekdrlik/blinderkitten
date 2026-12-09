@@ -28,25 +28,59 @@ def test_osc_message_float_argument():
     assert len(r.osc_message("/cuelist/10/go")) % 4 == 0
 
 
-def show(cuelists, effects, carousels=()):
+def show(cuelists, effects, carousels=(), params=None):
+    params = params or {}
+
     def items(ids):
-        return {"items": [{"parameters": [{"controlAddress": "/id", "value": i}]} for i in ids]
-                + [{"parameters": []}]}
+        return {"items": [{"parameters": [{"controlAddress": "/id", "value": i}]
+                           + [{"controlAddress": k, "value": v} for k, v in params.get(i, {}).items()]}
+                          for i in ids] + [{"parameters": []}]}
     return {"cuelist": items(cuelists), "effect": items(effects), "carousel": items(carousels)}
 
 
-def test_scenario_runs_effects_over_cuelist_10():
+def test_scenario_runs_effects_over_cuelist_10_kept_on():
     steps = r.scenario(show([10, 2], [5], [1]))
     names = [s[0] for s in steps]
-    assert names == ["cuelist 2", "cuelist 10", "effect 5", "carousel 1", "grandmaster 0.5"]
-    _, before, after = steps[2]
-    assert before == [("/cuelist/10/go",), ("/effect/5/start",)]
-    assert after == [("/effect/5/stop",), ("/cuelist/10/off",)]
+    assert names == ["cuelist 2", "cuelist 10", "base cuelist 10", "effect 5", "carousel 1",
+                     "grandmaster 0.5", "base off"]
+    assert steps[2][1] == [("/cuelist/10/go",)]
+    _, before, after, _, _ = steps[3]
+    assert before == [("/effect/5/start",)] and after == [("/effect/5/stop",)]
+    assert steps[-1][1] == [("/cuelist/10/off",)]
 
 
 def test_scenario_without_cuelist_10_has_no_base():
     steps = r.scenario(show([2], [5]))
+    assert [s[0] for s in steps] == ["cuelist 2", "effect 5", "grandmaster 0.5"]
     assert steps[1][1] == [("/effect/5/start",)]
+
+
+def test_scenario_cuelists_wait_until_the_output_is_stable():
+    name, _, _, settle, rec = r.scenario(show([2], []))[0]
+    assert name == "cuelist 2" and settle is None and rec == r.REC
+
+
+def test_scenario_effect_waits_its_fade_in_and_records_a_full_cycle():
+    # 30 cycles/min = 2 s per cycle (the CL PAR chase that fooled a 1.5 s window), fade in 1 s
+    eff = r.scenario(show([], [208, 201, 7], params={208: {"/speed": 30.0, "/fadeIn": 1.0},
+                                                     201: {"/speed": 1.0}}))
+    by = {s[0]: s for s in eff}
+    assert by["effect 208"][3] == 1.0 + r.MARGIN
+    assert by["effect 208"][4] == 2.0 + r.MARGIN
+    assert by["effect 201"][4] == r.REC_MAX  # 60 s cycle is capped
+    assert by["effect 7"][3] == r.MARGIN  # default fade in 0
+    assert by["effect 7"][4] == min(12.0 + r.MARGIN, r.REC_MAX)  # BK default speed 5
+
+
+def test_unchanged_detects_a_change_per_universe():
+    a = bytes([1] + [0] * 511)
+    b = bytes([2] + [0] * 511)
+    last = {}
+    assert r.unchanged(last, [(16454, 0, a)]) is False  # first frame is news
+    assert r.unchanged(last, [(16454, 0, a), (16455, 0, b)]) is False  # new universe
+    assert r.unchanged(last, [(16454, 0, a)]) is True
+    assert r.unchanged(last, []) is True
+    assert r.unchanged(last, [(16454, 0, b)]) is False
 
 
 def test_envelope_min_max():

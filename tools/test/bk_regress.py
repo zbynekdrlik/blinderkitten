@@ -10,8 +10,12 @@ unpatched build and once with ours, then compare the two recordings.
     bk_regress.py startup <BlinderKitten.exe> <show.olga> <seconds>
     bk_regress.py mcp <BlinderKitten.exe> <show.olga>
 
-Scenario (from the show itself): DEFAULT-style warmup, then every cuelist: go, record, off;
-then with cuelist 10 on, every effect and carousel: start, record, stop; then grandmaster 50 %.
+Scenario (from the show itself): every cuelist: go, wait until the fade has ended (no DMX
+change for 0.5 s), record 1.5 s, off; then cuelist 10 on for the rest: every effect and carousel
+started, its fade in waited out, one full cycle recorded (from its speed, at most 15 s), stopped;
+then grandmaster 50 %. After every step the output must stand still again before the next one.
+A fixed window cut fades and effect cycles at random points (run 48394394208: cuelist 2 has a
+2 s fade, effect 208 a 2 s cycle), so the two builds differed only by when sampling started.
 A step's record is, per universe and channel, the min and max value over the record window.
 
 compare fails (exit 1) when any channel's min or max differs by more than --tol (default 4),
@@ -35,7 +39,11 @@ import time
 
 OSC_ADDR = ("127.0.0.1", 42000)
 PORTS = range(16454, 16466)
-SETTLE, REC, AFTER = 1.0, 1.5, 0.7
+REC = 1.5  # record window of a step whose output stands still (a cuelist)
+MARGIN = 0.3  # added to every fade in and effect cycle
+REC_MAX = 15.0  # longest record window, for very slow effects
+QUIET, STABLE_MAX = 0.5, 10.0  # "stable" = no DMX change for QUIET s; give up after STABLE_MAX s
+BK_DEFAULT_SPEED = 5.0  # Effect/Carousel "Speed" default, cycles per minute (not saved when left)
 
 
 # ---------- pure parts (unit-tested) ----------
@@ -57,29 +65,58 @@ def parse_artnet(pkt):
     return universe, dmx + b"\x00" * (512 - len(dmx))
 
 
-def item_ids(show, key):
-    ids = []
+def items_by_id(show, key):
+    """{id: {controlAddress: value}} of a show's cuelists, effects or carousels."""
+    out = {}
     for it in show.get(key, {}).get("items", []):
         p = {x.get("controlAddress"): x.get("value") for x in it.get("parameters", [])}
         if isinstance(p.get("/id"), int):
-            ids.append(p["/id"])
-    return sorted(set(ids))
+            out[p["/id"]] = p
+    return out
+
+
+def item_ids(show, key):
+    return sorted(items_by_id(show, key))
+
+
+def running_step(kind, item_id, params):
+    """An effect or carousel step: wait out its fade in, then record one full cycle."""
+    settle = float(params.get("/fadeIn", 0)) + MARGIN
+    speed = float(params.get("/speed", BK_DEFAULT_SPEED))
+    rec = min(60.0 / speed + MARGIN, REC_MAX) if speed > 0 else REC_MAX
+    return (f"{kind} {item_id}", [(f"/{kind}/{item_id}/start",)], [(f"/{kind}/{item_id}/stop",)], settle, rec)
 
 
 def scenario(show):
-    """List of steps: (name, [osc commands before record], [osc commands after record])."""
+    """Steps: (name, [osc before], [osc after], settle, rec). settle None = wait until the DMX
+    output stands still (a cue fade has ended); a number = wait that long (an effect never stands
+    still, so it waits its fade in). After every step the recorder waits for the output to stand
+    still again, so each step starts from the same state."""
     steps = []
     cuelists = item_ids(show, "cuelist")
     for c in cuelists:
-        steps.append((f"cuelist {c}", [(f"/cuelist/{c}/go",)], [(f"/cuelist/{c}/off",)]))
-    base = [("/cuelist/10/go",)] if 10 in cuelists else []
-    base_off = [("/cuelist/10/off",)] if 10 in cuelists else []
-    for e in item_ids(show, "effect"):
-        steps.append((f"effect {e}", base + [(f"/effect/{e}/start",)], [(f"/effect/{e}/stop",)] + base_off))
-    for k in item_ids(show, "carousel"):
-        steps.append((f"carousel {k}", base + [(f"/carousel/{k}/start",)], [(f"/carousel/{k}/stop",)] + base_off))
-    steps.append(("grandmaster 0.5", base + [("/grandmaster", 0.5)], [("/grandmaster", 1.0)] + base_off))
+        steps.append((f"cuelist {c}", [(f"/cuelist/{c}/go",)], [(f"/cuelist/{c}/off",)], None, REC))
+    base = 10 in cuelists
+    if base:
+        steps.append(("base cuelist 10", [("/cuelist/10/go",)], [], None, REC))
+    for kind in ("effect", "carousel"):
+        for i, params in sorted(items_by_id(show, kind).items()):
+            steps.append(running_step(kind, i, params))
+    steps.append(("grandmaster 0.5", [("/grandmaster", 0.5)], [("/grandmaster", 1.0)], None, REC))
+    if base:
+        steps.append(("base off", [("/cuelist/10/off",)], [], None, REC))
     return steps
+
+
+def unchanged(last, frames):
+    """Update last ({"port/uni": dmx}) with frames; True when no universe changed or appeared."""
+    same = True
+    for port, uni, dmx in frames:
+        key = f"{port}/{uni}"
+        if last.get(key) != dmx:
+            last[key] = dmx
+            same = False
+    return same
 
 
 def envelope(frames):
@@ -185,6 +222,19 @@ def wait_for_output(socks, proc, timeout=180):
     raise SystemExit(f"BK sent no Art-Net within {timeout} s")
 
 
+def wait_stable(socks):
+    """Wait until no universe changes for QUIET s (at most STABLE_MAX s); -> seconds waited.
+    A step that never stands still (a chaser cuelist) just waits STABLE_MAX."""
+    start = time.time()
+    last, quiet_since = {}, time.time()
+    while time.time() - start < STABLE_MAX:
+        if not unchanged(last, collect(socks, 0.1)):
+            quiet_since = time.time()
+        elif time.time() - quiet_since >= QUIET:
+            break
+    return time.time() - start
+
+
 def record(exe, show, out):
     with open(show, encoding="utf-8") as f:
         steps = scenario(json.load(f))
@@ -195,16 +245,22 @@ def record(exe, show, out):
         wait_for_output(socks, proc)
         collect(socks, 5.0)  # let the show finish loading
         result = {}
-        for name, before, after in steps:
+        wait_stable(socks)
+        for name, before, after, settle, rec in steps:
             for cmd in before:
                 osc.sendto(osc_message(*cmd), OSC_ADDR)
-            collect(socks, SETTLE)
-            env = envelope(collect(socks, REC))
+            if settle is None:
+                waited = wait_stable(socks)
+            else:
+                collect(socks, settle)
+                waited = settle
+            env = envelope(collect(socks, rec))
             for cmd in after:
                 osc.sendto(osc_message(*cmd), OSC_ADDR)
-            collect(socks, AFTER)
+            wait_stable(socks)
             lit = sum(1 for _, hi in env.values() for v in hi if v)
-            print(f"{name}: {len(env)} universes, {lit} channels lit", flush=True)
+            print(f"{name}: settled {waited:.1f} s, recorded {rec:.1f} s, {len(env)} universes, "
+                  f"{lit} channels lit", flush=True)
             if proc.poll() is not None:
                 raise SystemExit(f"BK exited with code {proc.returncode} during '{name}'")
             result[name] = env
