@@ -52,3 +52,36 @@ with a negative base value.
 
 `python3 -m pytest tools/test/test_bk_claude_fx.py` checks the generator on a
 synthetic showfile: LED links, plain buttons, tap tempo, missing master.
+`python3 -m pytest tools/test/test_bk_qlc.py tools/test/test_sacn_send.py`
+checks the QLC+ generator and the sACN test sender.
+
+## `bk_qlc.py`: free 3D visualiser in QLC+
+
+```
+python bk_qlc.py NewLevelChurch_claude_v3.olga NewLevelChurch_claude_v4.olga NewLevelChurch_claude_qlc.qxw "%USERPROFILE%\QLC+\Fixtures"
+```
+
+The script reads the BlinderKitten patch and writes three things:
+
+- One QLC+ fixture definition (`BlinderKitten-<model>.qxf`) per BK fixture
+  type, into the QLC+ user fixtures folder.
+- A QLC+ 5 workspace with the same patch, a rough 3D layout (12 x 6 x 8 m)
+  and one E1.31 input per universe on 127.0.0.1.
+- A copy of the show. Each BK interface that has fixtures also passes
+  through to a new sACN interface `qlcN` (unicast 127.0.0.1:5568,
+  universe N). The real Art-Net outputs stay unchanged. Run it again on its
+  own output and it replaces the `qlc*` interfaces; it does not add more.
+
+Universes: QLC+ universe i is sACN universe i+1. HLAVNE SVETLA = 1,
+LED BAR 1-4 = 2, LED BAR 5-8 = 3, GOVEE = 4.
+
+Why sACN and not Art-Net: Resolume Arena owns UDP 6454 on songs-snv.
+
+Open it: `C:\QLC+5\qlcplus5.exe -o NewLevelChurch_claude_qlc.qxw`, then
+Fixtures & Functions > 3D View. DMX View shows the live values.
+
+Not shown in QLC+: the beam colour wheel and gobos (the generic profile
+has no wheel slots). The positions are rough; move them in QLC+.
+
+`test/sacn_send.py 2 1=255,13=255 5` sends a synthetic frame to QLC+
+(here: LED BAR 1 master and pixel 1 red).

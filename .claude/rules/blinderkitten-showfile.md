@@ -34,3 +34,10 @@ paths:
   col 6 movements (speed fader). Some cells hold invisible buttons for missing cuelists; leave them.
 - Screen geometry on songs-snv changes when someone connects remotely. Take a fresh Snapshot
   before every click.
+- QLC+ visualiser (`tools/bk_qlc.py`): BK feeds it over sACN unicast 127.0.0.1:5568 through
+  `pass_through` targets on each real interface, because Resolume owns Art-Net 6454.
+  QLC+ only accepts E1.31 framing vector 2 (data); a wrong vector is dropped silently.
+- QLC+ windows are GPU-drawn: Snapshot, PrintWindow and Windows Graphics Capture all return
+  white. For a check, start QLC+ with `$env:QT_OPENGL='software'`: 2D View and DMX View then
+  capture, but 3D View stays black. Restart it without the variable for the operator.
+- `.olga` changes for the visualiser must be additions only: diff the JSON before loading.
