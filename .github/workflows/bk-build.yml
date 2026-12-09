@@ -62,7 +62,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          exe=bk/Builds/VisualStudio2022_CI/x64/Release/App/BlinderKitten.exe
+          exe=bk/Binaries/CI/App/BlinderKitten.exe
           ls -l "$exe"
           grep -c "Startup cuelist ID" "$exe"
           sha256sum "$exe" | tee BlinderKitten.exe.sha256
@@ -71,6 +71,6 @@ jobs:
         with:
           name: BlinderKitten-${{ env.BK_TAG }}-newlevel
           path: |
-            bk/Builds/VisualStudio2022_CI/x64/Release/App/BlinderKitten.exe
+            bk/Binaries/CI/App/BlinderKitten.exe
             BlinderKitten.exe.sha256
           if-no-files-found: error
