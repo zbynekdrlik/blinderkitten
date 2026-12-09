@@ -124,7 +124,7 @@ jobs:
           done
           ls -l run/baseline run/patched
 
-      - name: Test shows (loopback copies of NewLevelChurch v4, from the same release: *.olga is not committed)
+      - name: Test shows (loopback copies of NewLevelChurch v4, from the same release, because *.olga is not committed)
         shell: bash
         run: |
           set -euo pipefail
