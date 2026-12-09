@@ -35,7 +35,11 @@ jobs:
         with:
           repository: norbertrostaing/JUCE
           ref: ${{ env.JUCE_SHA }}
-          path: JUCE
+          path: bk/JUCE
+
+      - name: Link JUCE where the project also looks for it (..\..\..\JUCE)
+        shell: cmd
+        run: mklink /J JUCE bk\JUCE
 
       - name: Apply patches
         shell: bash
