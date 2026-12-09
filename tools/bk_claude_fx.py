@@ -11,7 +11,7 @@ Usage: python bk_claude_fx.py <in.olga> <out.olga>
 import json
 import sys
 
-PAGE = 3          # virtual button page used for the pack
+PAGE = 1          # virtual button page used for the pack
 LAYER = 5         # above the show's own effects (layer 1)
 
 # group ids in NewLevelChurch
@@ -41,11 +41,8 @@ def param(channel, mode="Absolute", size=1.0, base=0.0, first=0.0, spread=1.0,
     if size != LED:
         size_p = p("/size", float(size))
     else:
-        # curve size follows the "led bary" master (BK reference mode 2);
-        # the value is replaced with the master's current value in main()
-        size_p = {"value": 1.0, "controlMode": 2,
-                  "reference": {"value": LED_MASTER, "controlAddress": "/reference"},
-                  "controlAddress": "/size"}
+        # curve size follows the LED master; main() writes its current value
+        size_p = led_link()
     ps = [p("/channelType", channel), p("/effectMode", mode), size_p,
           p("/baseValue", float(base)), p("/firstElementPosition", float(first)),
           p("/elementsSpread", float(spread)), p("/buddying", buddying), p("/wings", wings)]
@@ -60,6 +57,22 @@ LED = "led"   # param(size=LED): the intensity curve is scaled by the LED master
 def const(channel, value):
     """Channel held at a fixed value (absolute, curve size 0)."""
     return param(channel, size=0.0, base=value)
+
+
+def over(**kw):
+    """Relative intensity at curve size 2, as the show's own LED effects use it."""
+    return param(INT, mode="Relative", size=2.0, **kw)
+
+
+# effects whose master (effect /size) follows the LED master
+LED_FX = {202, 203, 204, 205, 206, 211}
+
+
+def led_link(value=1.0, addr="/size"):
+    """A parameter that follows the "led bary" master (BK reference mode 2)."""
+    return {"value": value, "controlMode": 2,
+            "reference": {"value": LED_MASTER, "controlAddress": "/reference"},
+            "controlAddress": addr}
 
 
 def drawn(keys):
@@ -105,7 +118,8 @@ def row(group, params, curve="Preset", preset=SIN, direction="Forward", origin=0
 def effect(fx_id, name, speed, rows):
     for i, r in enumerate(rows):
         r["niceName"] = "EffectRow" if i == 0 else f"EffectRow {i}"
-    return {"parameters": [p("/id", fx_id), p("/name", name), p("/layer", LAYER),
+    master = [led_link()] if fx_id in LED_FX else []
+    return {"parameters": [p("/id", fx_id), p("/name", name), p("/layer", LAYER), *master,
                            p("/speed", float(speed)), p("/fadeIn", 1.0), p("/fadeOut", 1.0),
                            p("/beatByCycles", float(BEATS[fx_id]))],
             "niceName": f"{fx_id} - {name}", "type": "Effect",
@@ -122,37 +136,27 @@ NO_WAU = (const(W, 0.0), const(A, 0.0), const(UV, 0.0))
 
 # (id, name, speed in cycles/min, rows)
 PACK = [
+    # colour effect: absolute R/G/B; intensity is added on top (relative), scaled
+    # by the LED master on that param only, so the colours keep full strength
     (201, "CL Duha", 8, [row(G_LEDBAR, rainbow(NO_WAU)),
-                                # flat curve: intensity = the LED master
-                                row(G_LEDBAR, [param(INT, size=LED)], keys=[(0, 1), (1, 1)])]),
-    # comet: bright head, 25 % long fading tail, black elsewhere
-    (202, "CL Kometa", 20, [row(G_LEDBAR, [param(INT, size=LED),
-                                           const(R, 1.0), const(G, 0.55), const(B, 0.15),
-                                           const(W, 1.0), const(A, 0.6), const(UV, 0.0)],
-                                keys=[(0, 1), (0.25, 0), (1, 0)])]),
+                         row(G_LEDBAR, [param(INT, mode="Relative", size=LED)],
+                             keys=[(0, 1), (1, 1)])]),
+    # the rest are intensity-only and Relative, like the show's own LED effects
+    # (41-46): they add brightness over the colour of the running cue, and the
+    # LED master on the effect size sets how strong they are (0 = no effect)
+    # comet: bright head, 25 % long fading tail
+    (202, "CL Kometa", 20, [row(G_LEDBAR, [over()], keys=[(0, 1), (0.25, 0), (1, 0)])]),
     # rings running out from the middle of the 5 bars (2 mirrored wings);
     # Backward makes them travel outward, the rising ramp keeps the tail
     # trailing towards the middle
-    (203, "CL Stred-von", 30, [row(G_LEDBAR, [param(INT, size=LED, wings=2),
-                                              const(R, 0.0), const(G, 0.35), const(B, 1.0),
-                                              const(W, 0.0), const(A, 0.0), const(UV, 0.4)],
+    (203, "CL Stred-von", 30, [row(G_LEDBAR, [over(wings=2)],
                                    keys=[(0, 0), (0.7, 0), (1, 1)], direction="Backward")]),
-    (204, "CL Ohen", 40, [row(G_LEDBAR, [param(INT, size=LED, spread=6.0),
-                                         param(R, size=0.25, base=0.75, spread=6.0),
-                                         param(G, size=0.3, base=0.0, spread=6.0),
-                                         const(B, 0.0), const(W, 0.0), const(A, 0.5),
-                                         const(UV, 0.0)],
-                              curve="Perlin")]),
+    (204, "CL Ohen", 40, [row(G_LEDBAR, [over(spread=6.0)], curve="Perlin")]),
     # sparkle: every pixel flashes for 12 % of the cycle at a random moment
-    (205, "CL Iskry", 45, [row(G_LEDBAR, [param(INT, size=LED, random_offsets=True),
-                                          const(R, 0.8), const(G, 0.85), const(B, 1.0),
-                                          const(W, 1.0), const(A, 0.0), const(UV, 0.0)],
+    (205, "CL Iskry", 45, [row(G_LEDBAR, [over(random_offsets=True)],
                                keys=[(0, 1), (0.12, 0), (1, 0)])]),
-    (206, "CL Dychanie", 8, [row(G_LEDBAR, [param(INT, size=LED, buddying=18),
-                                            const(R, 0.8), const(G, 0.0), const(B, 1.0),
-                                            const(W, 0.0), const(A, 0.0), const(UV, 0.6)])]),
-    # intensity only: runs over whatever colour the bars already have
-    (211, "CL LED chase", 30, [row(G_LEDBAR, [param(INT, size=LED)], curve="Chaser",
+    (206, "CL Dychanie", 8, [row(G_LEDBAR, [over(buddying=18)])]),
+    (211, "CL LED chase", 30, [row(G_LEDBAR, [over()], curve="Chaser",
                                    chaser_fade=1.0, chaser_buddying=6)]),
     (207, "CL PAR duha", 6, [row(G_PARKY, rainbow((const(W, 0.0), const(INT, 1.0))))]),
     # intensity only, like 211
@@ -172,9 +176,14 @@ BEATS = {201: 16, 202: 4, 203: 4, 204: 4, 205: 2, 206: 16, 211: 4,
          207: 16, 208: 4, 209: 16, 210: 16}
 TEMPO_MAPPING = "tempo"   # the show's tap tempo MIDI mapping (APC mini note 119)
 
-# button grid on PAGE: (row, col) per effect id
-LAYOUT = {201: (1, 1), 202: (1, 2), 203: (1, 3), 204: (1, 4), 205: (1, 5), 206: (1, 6),
-          211: (1, 7), 207: (2, 1), 208: (2, 2), 209: (3, 1), 210: (3, 2)}
+# button grid on PAGE: (row, col) per effect id. Page 1 is laid out over the
+# faders below it: col 1 beams, col 2 PARs, cols 3-4 LED bars, col 6 movements
+# (above the speed fader). Only free cells: some invisible buttons point at
+# cuelists that do not exist (col 1 rows 5-8, col 3 row 8, col 4 rows 5-6).
+LAYOUT = {207: (1, 2), 208: (2, 2),
+          201: (1, 4), 202: (2, 4), 203: (3, 4), 204: (4, 4), 205: (7, 4), 206: (8, 4),
+          211: (7, 3),
+          209: (1, 6), 210: (2, 6)}
 
 
 def button(fx_id, name):
@@ -186,6 +195,10 @@ def button(fx_id, name):
                            p("/effectAction", "Toggle")],
             "niceName": f"VirtualButton p{PAGE} c{c} r{r} ",
             "containers": {"genericActions": {}}, "type": "VirtualButton"}
+
+
+def is_pack_button(b):
+    return val(b, "/targetType") == "Effect" and val(b, "/targetID") in FX_IDS
 
 
 def val(item, addr):
@@ -240,11 +253,12 @@ def fill_master(effects, value):
     for e in effects:
         if val(e, "/id") not in FX_IDS:
             continue
-        for r in e["containers"]["curves"]["items"]:
-            for prm in r["containers"]["parameters"]["items"]:
-                for q in prm["parameters"]:
-                    if q.get("controlMode") == 2:
-                        q["value"] = value
+        holders = [e] + [prm for r in e["containers"]["curves"]["items"]
+                         for prm in r["containers"]["parameters"]["items"]]
+        for h in holders:
+            for q in h["parameters"]:
+                if q.get("controlMode") == 2:
+                    q["value"] = value
 
 
 def add_to_tempo(d):
@@ -280,11 +294,13 @@ def main(src, dst):
     fill_master(fx, led_master)
     fx.sort(key=lambda e: val(e, "/id"))
     d["effect"]["items"] = fx
-    vb = [b for b in d["virtualButton"]["items"] if val(b, "/pageNumber") != PAGE]
-    taken = [b for b in d["virtualButton"]["items"] if val(b, "/pageNumber") == PAGE
-             and val(b, "/customText") is None]
+    # drop the pack's own buttons (any page), keep every other button
+    vb = [b for b in d["virtualButton"]["items"] if not is_pack_button(b)]
+    used = {(val(b, "/pageNumber") or 1, val(b, "/rowNumber") or 1, val(b, "/colNumber") or 1)
+            for b in vb}
+    taken = sorted((r, c) for r, c in LAYOUT.values() if (PAGE, r, c) in used)
     if taken:
-        sys.exit(f"page {PAGE} already holds {len(taken)} foreign buttons")
+        sys.exit(f"page {PAGE}: cells (row, col) {taken} already hold a foreign button")
     vb += [button(i, n) for i, n, _, _ in PACK]
     d["virtualButton"]["items"] = vb
     with open(dst, "w", encoding="utf-8") as f:
