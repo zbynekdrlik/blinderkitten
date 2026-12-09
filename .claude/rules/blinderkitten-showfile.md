@@ -45,5 +45,8 @@ paths:
 - Drive the open Unreal editor by writing Python to `Content/Python/viz_cmd.py` (no BOM: use
   `[IO.File]::WriteAllText`, not `Set-Content -Encoding utf8`). The result is in
   `Saved/Logs/NewLevelChurchViz.log` under `[viz] cmd`.
+- After a forced BK kill, the next start waits on "Restore autosave ?" and sends nothing until
+  someone answers (No = load the given file). Check the window title before trusting its output.
+- OSC cuelist control: `/cuelist/<id>/go`, `/off`, `/htplevel <float>`, `/grandmaster <float>`.
 - Unreal 5.8 Python names differ from the C++ ones: fog uses `enable_volumetric_fog`.
 - `.olga` changes for the visualiser must be additions only: diff the JSON before loading.
