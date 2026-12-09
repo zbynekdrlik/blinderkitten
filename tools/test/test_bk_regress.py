@@ -60,16 +60,17 @@ def test_scenario_cuelists_wait_until_the_output_is_stable():
     assert name == "cuelist 2" and settle is None and rec == r.REC
 
 
-def test_scenario_effect_waits_its_fade_in_and_records_a_full_cycle():
+def test_scenario_effect_waits_its_fade_in_and_records_three_cycles():
     # 30 cycles/min = 2 s per cycle (the CL PAR chase that fooled a 1.5 s window), fade in 1 s
-    eff = r.scenario(show([], [208, 201, 7], params={208: {"/speed": 30.0, "/fadeIn": 1.0},
-                                                     201: {"/speed": 1.0}}))
+    eff = r.scenario(show([], [208, 201, 7, 43], params={208: {"/speed": 30.0, "/fadeIn": 1.0},
+                                                         201: {"/speed": 1.0}, 43: {"/speed": 321.0}}))
     by = {s[0]: s for s in eff}
     assert by["effect 208"][3] == 1.0 + r.MARGIN
-    assert by["effect 208"][4] == 2.0 + r.MARGIN
+    assert by["effect 208"][4] == 3 * 2.0 + r.MARGIN
+    assert by["effect 43"][4] == 3.0 + r.MARGIN  # 0.19 s cycle: at least 3 s
     assert by["effect 201"][4] == r.REC_MAX  # 60 s cycle is capped
     assert by["effect 7"][3] == r.MARGIN  # default fade in 0
-    assert by["effect 7"][4] == min(12.0 + r.MARGIN, r.REC_MAX)  # BK default speed 5
+    assert by["effect 7"][4] == r.REC_MAX  # BK default speed 5 = 12 s cycle
 
 
 def test_unchanged_detects_a_change_per_universe():

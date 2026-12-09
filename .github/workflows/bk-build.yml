@@ -122,7 +122,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          gh release download bk-runtime-${BK_TAG} -D run/dll
+          gh release download "bk-runtime-${BK_TAG}" -D run/dll
           (cd run/dll && sha256sum -c SHA256SUMS)
           mv run/dll/NewLevelChurch_claude_v4.olga run/NewLevelChurch_v4.olga
           for v in baseline patched; do
@@ -132,6 +132,7 @@ jobs:
           ls -l run/baseline run/patched
 
       - name: Test shows (loopback copies of NewLevelChurch v4, from the same release, because *.olga is not committed)
+        id: shows
         shell: bash
         run: |
           set -euo pipefail
@@ -158,10 +159,12 @@ jobs:
         run: python tools/test/bk_regress.py compare run/baseline.json run/patched.json
 
       - name: Startup cuelist, patched build does not blink (#19)
+        if: ${{ !cancelled() && steps.shows.outcome == 'success' }}
         shell: bash
         run: python tools/test/bk_regress.py startup run/patched/BlinderKitten.exe run/show_startup.olga 25
 
       - name: Startup, baseline does blink (proves the check catches it)
+        if: ${{ !cancelled() && steps.shows.outcome == 'success' }}
         shell: bash
         run: |
           set -uo pipefail
@@ -171,6 +174,7 @@ jobs:
           if [ "$rc" -ne 1 ]; then echo "expected a blink from the unpatched build, got exit $rc"; exit 1; fi
 
       - name: MCP answers (#21)
+        if: ${{ !cancelled() && steps.shows.outcome == 'success' }}
         shell: bash
         run: |
           set -euo pipefail

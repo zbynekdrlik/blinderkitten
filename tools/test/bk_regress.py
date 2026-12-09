@@ -12,7 +12,7 @@ unpatched build and once with ours, then compare the two recordings.
 
 Scenario (from the show itself): every cuelist: go, wait until the fade has ended (no DMX
 change for 0.5 s), record 1.5 s, off; then cuelist 10 on for the rest: every effect and carousel
-started, its fade in waited out, one full cycle recorded (from its speed, at most 15 s), stopped;
+started, its fade in waited out, 3 cycles recorded (from its speed, 3 s to 15 s), stopped;
 then grandmaster 50 %. After every step the output must stand still again before the next one.
 A fixed window cut fades and effect cycles at random points (run 48394394208: cuelist 2 has a
 2 s fade, effect 208 a 2 s cycle), so the two builds differed only by when sampling started.
@@ -42,6 +42,9 @@ PORTS = range(16454, 16466)
 REC = 1.5  # record window of a step whose output stands still (a cuelist)
 MARGIN = 0.3  # added to every fade in and effect cycle
 REC_MAX = 15.0  # longest record window, for very slow effects
+CYCLES, REC_RUN_MIN = 3, 3.0  # an effect records 3 cycles and at least 3 s: frames land on other
+                              # phases each cycle, so the max finds the real peak (effect 31, run
+                              # 48407381304: 1 cycle of 1.4 s caught its peak as 242 or 250)
 QUIET, STABLE_MAX = 0.5, 10.0  # "stable" = no DMX change for QUIET s; give up after STABLE_MAX s
 BK_DEFAULT_SPEED = 5.0  # Effect/Carousel "Speed" default, cycles per minute (not saved when left)
 
@@ -83,7 +86,7 @@ def running_step(kind, item_id, params):
     """An effect or carousel step: wait out its fade in, then record one full cycle."""
     settle = float(params.get("/fadeIn", 0)) + MARGIN
     speed = float(params.get("/speed", BK_DEFAULT_SPEED))
-    rec = min(60.0 / speed + MARGIN, REC_MAX) if speed > 0 else REC_MAX
+    rec = min(max(CYCLES * 60.0 / speed, REC_RUN_MIN) + MARGIN, REC_MAX) if speed > 0 else REC_MAX
     return (f"{kind} {item_id}", [(f"/{kind}/{item_id}/start",)], [(f"/{kind}/{item_id}/stop",)], settle, rec)
 
 
