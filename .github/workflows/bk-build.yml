@@ -1,13 +1,15 @@
-# Builds BlinderKitten 1.0.1b99 (the version on songs-snv) with our patches from bk-patch/:
-# 0001 startup cuelist (#19), 0002 Stamp average colour (#20).
+# Builds BlinderKitten 1.0.1b99 (the version on songs-snv) twice: unpatched (baseline) and with
+# our patches from bk-patch/: 0001 startup cuelist (#19), 0002 Stamp average colour (#20),
+# 0003 MCP server (#21). Then runs both with the real show on loopback and fails when the patched
+# build's DMX output differs from the baseline's (tools/test/bk_regress.py).
 # Only BlinderKitten.exe is replaced on the machine: the DLLs of the official 1.0.1b99 install stay.
 name: BlinderKitten build
 
 on:
   push:
-    paths: ["bk-patch/**", ".github/workflows/bk-build.yml"]
+    paths: ["bk-patch/**", ".github/workflows/bk-build.yml", "tools/test/bk_regress.py", "tools/bk_mcp.py"]
   pull_request:
-    paths: ["bk-patch/**", ".github/workflows/bk-build.yml"]
+    paths: ["bk-patch/**", ".github/workflows/bk-build.yml", "tools/test/bk_regress.py", "tools/bk_mcp.py"]
   workflow_dispatch:
 
 env:
@@ -15,8 +17,11 @@ env:
   JUCE_SHA: d8b1e81eca9bd52a2f0e0783f687f991fa084a7f  # norbertrostaing/JUCE develop-local at 1.0.1b99
 
 jobs:
-  windows:
+  build:
     runs-on: windows-2022
+    strategy:
+      matrix:
+        variant: [baseline, patched]
     steps:
       - name: Keep line endings as stored (the patch has CRLF hunks)
         run: git config --global core.autocrlf false
@@ -43,6 +48,7 @@ jobs:
         run: mklink /J JUCE bk\JUCE
 
       - name: Apply patches
+        if: matrix.variant == 'patched'
         shell: bash
         run: |
           set -euo pipefail
@@ -60,6 +66,7 @@ jobs:
         run: msbuild "bk/Builds/VisualStudio2022_CI/BlinderKitten.sln" /p:PreferredToolArchitecture=x64 /m /verbosity:minimal /p:Configuration=Release
 
       - name: Check the exe
+        if: matrix.variant == 'patched'
         shell: bash
         run: |
           set -euo pipefail
@@ -68,12 +75,117 @@ jobs:
           grep -c "Startup cuelist ID" "$exe"
           grep -c "Average colour" "$exe"
           grep -c "bk_configure" "$exe"
-          sha256sum "$exe" | tee BlinderKitten.exe.sha256
+
+      - name: Hash the exe
+        shell: bash
+        run: sha256sum bk/Binaries/CI/App/BlinderKitten.exe | tee BlinderKitten.exe.sha256
 
       - uses: actions/upload-artifact@v4
         with:
-          name: BlinderKitten-${{ env.BK_TAG }}-newlevel
+          name: BlinderKitten-${{ env.BK_TAG }}-${{ matrix.variant == 'patched' && 'newlevel' || 'baseline' }}
           path: |
             bk/Binaries/CI/App/BlinderKitten.exe
             BlinderKitten.exe.sha256
           if-no-files-found: error
+
+  regress:
+    needs: build
+    runs-on: windows-2022
+    timeout-minutes: 60
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: BlinderKitten-${{ env.BK_TAG }}-baseline
+          path: run/baseline
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: BlinderKitten-${{ env.BK_TAG }}-newlevel
+          path: run/patched
+
+      - name: Runtime DLLs of the official install, next to both exes
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh release download bk-runtime-${BK_TAG} -D run/dll
+          (cd run/dll && sha256sum -c SHA256SUMS)
+          mv run/dll/NewLevelChurch_claude_v4.olga run/NewLevelChurch_v4.olga
+          for v in baseline patched; do
+            mv run/$v/bk/Binaries/CI/App/BlinderKitten.exe run/$v/
+            cp run/dll/*.dll run/$v/
+          done
+          ls -l run/baseline run/patched
+
+      - name: Test shows (loopback copies of NewLevelChurch v4, from the same release: *.olga is not committed)
+        shell: bash
+        run: |
+          set -euo pipefail
+          python tools/test/mk_loopback.py run/NewLevelChurch_v4.olga run/show.olga
+          python tools/bk_startup.py run/show.olga run/show_startup.olga 10
+
+      - name: Record the baseline
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$APPDATA/BlinderKitten"
+          python tools/test/bk_regress.py settings "$APPDATA/BlinderKitten/BlinderKitten.settings"
+          python tools/test/bk_regress.py record run/baseline/BlinderKitten.exe run/show.olga run/baseline.json
+
+      - name: Record the patched build
+        shell: bash
+        run: |
+          set -euo pipefail
+          python tools/test/bk_regress.py settings "$APPDATA/BlinderKitten/BlinderKitten.settings" --mcp
+          python tools/test/bk_regress.py record run/patched/BlinderKitten.exe run/show.olga run/patched.json
+
+      - name: Same DMX output as the baseline
+        shell: bash
+        run: python tools/test/bk_regress.py compare run/baseline.json run/patched.json
+
+      - name: Startup cuelist, patched build does not blink (#19)
+        shell: bash
+        run: python tools/test/bk_regress.py startup run/patched/BlinderKitten.exe run/show_startup.olga 25
+
+      - name: Startup, baseline does blink (proves the check catches it)
+        shell: bash
+        run: |
+          set -uo pipefail
+          python tools/test/bk_regress.py settings "$APPDATA/BlinderKitten/BlinderKitten.settings"
+          python tools/test/bk_regress.py startup run/baseline/BlinderKitten.exe run/show_startup.olga 25
+          rc=$?
+          if [ "$rc" -ne 1 ]; then echo "expected a blink from the unpatched build, got exit $rc"; exit 1; fi
+
+      - name: MCP answers (#21)
+        shell: bash
+        run: |
+          set -euo pipefail
+          python tools/test/bk_regress.py settings "$APPDATA/BlinderKitten/BlinderKitten.settings" --mcp
+          python tools/test/bk_regress.py mcp run/patched/BlinderKitten.exe run/show.olga
+
+      - name: Screenshot (on failure)
+        if: failure()
+        shell: pwsh
+        run: |
+          Add-Type -AssemblyName System.Windows.Forms,System.Drawing
+          $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+          $bmp = New-Object System.Drawing.Bitmap $b.Width, $b.Height
+          [System.Drawing.Graphics]::FromImage($bmp).CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size)
+          $bmp.Save("run/screen.png")
+          Get-Process | Where-Object MainWindowTitle | Select-Object Name, MainWindowTitle | Format-Table -AutoSize
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: regress-results
+          path: |
+            run/*.json
+            run/screen.png
+          if-no-files-found: ignore
