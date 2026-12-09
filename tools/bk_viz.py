@@ -1,0 +1,271 @@
+#!/usr/bin/env python3
+"""Build an Unreal Engine 3D preview of a BlinderKitten showfile.
+
+Reads a BlinderKitten .olga and writes:
+  - a copy of the .olga that also sends every used DMX interface as sACN
+    unicast to 127.0.0.1:5568 (one sACN interface "vizN" per universe, fed by
+    a pass-through target on the source interface). The real Art-Net
+    outputs are left as they are.
+  - an Unreal project folder: the .uproject (DMX + Python plugins), the DMX
+    input port config, fixtures.json (the patch as the viewer needs it) and
+    the viewer Python (tools/unreal/*.py) that builds the scene and drives it
+    from the live DMX.
+
+sACN, not Art-Net: on songs-snv Resolume Arena owns UDP 6454.
+
+Usage: python bk_viz.py <in.olga> <out.olga> <unreal project dir>
+"""
+import json
+import os
+import re
+import shutil
+import sys
+
+VIZ_PREFIXES = ("viz", "qlc")  # BK interfaces made by this tool (qlc*: the earlier QLC+ version)
+VIZ_PREFIX = "viz"
+SACN_HOST = "127.0.0.1"
+SACN_PORT = 5568
+PROJECT = "NewLevelChurchViz"
+HERE = os.path.dirname(os.path.abspath(__file__))
+
+COLOURS = ("red", "green", "blue", "white", "amber", "uv")
+ROLES = {"intensity": "dimmer", "masterDimmer": "dimmer", "pan": "pan", "tilt": "tilt",
+         "panFine": "panFine", "tiltFine": "tiltFine",
+         "cTC": "ctc", "strobe": "strobe", "haze": "haze", **{c: c for c in COLOURS}}
+
+
+def val(item, addr):
+    for q in item.get("parameters", []):
+        if q.get("controlAddress") == addr:
+            return q.get("value")
+    return None
+
+
+def short_name(name):
+    """OrganicUI's control address for a nice name ("LED BAR 1-4" -> "ledBAR1_4")."""
+    words = name.split()
+    first = words[0].lower() if words[0].isupper() else words[0][0].lower() + words[0][1:]
+    s = first + "".join(w[0].upper() + w[1:] for w in words[1:])
+    return re.sub(r"[^A-Za-z0-9]", "_", s)
+
+
+# ---------------------------------------------------------------- BK patch
+
+def bk_types(d):
+    """type address -> (nice name, [(dmx channel, channel type, 16 bit)])"""
+    types = {}
+    for t in d["fixtureType"]["items"]:
+        chans = []
+        for c in t.get("containers", {}).get("channels", {}).get("items", []):
+            ctype = (val(c, "/channelType") or "").split("/")[-1]
+            chans.append((val(c, "/dmxChannel"), ctype, val(c, "/resolution") == "16bits"))
+        types["/" + short_name(t["niceName"])] = (t["niceName"], sorted(chans))
+    return types
+
+
+def bk_patch(d):
+    """[(fixture id, name, type address, interface address, dmx address)] of enabled patches."""
+    out = []
+    for f in d["fixture"]["items"]:
+        for p in f["containers"]["patch"].get("items", []):
+            if val(p, "/enabled") is False:
+                continue
+            out.append((val(f, "/id"), val(f, "/name"), val(f, "/fixtureType"),
+                        val(p, "/interface"), val(p, "/address") or 1))
+    return out
+
+
+def is_viz(name):
+    return name.startswith(VIZ_PREFIXES)
+
+
+def universes(d, patch):
+    """BK interface address -> sACN universe (1-based), in BK interface order."""
+    used = {p[3] for p in patch}
+    names = ["/" + short_name(i["niceName"]) for i in d["interfaces"]["items"]
+             if i.get("type") == "DMX" and not is_viz(i["niceName"])]
+    missing = used - set(names)
+    if missing:
+        sys.exit(f"fixtures patched to unknown DMX interfaces: {sorted(missing)}")
+    return {n: i + 1 for i, n in enumerate(x for x in names if x in used)}
+
+
+# ---------------------------------------------------------------- viewer patch
+
+def layout(chans):
+    """(channels before the pixels, [pixel heads]) as lists of indexes into chans.
+
+    Pixels are the trailing run of equal colour blocks that start with red;
+    a fixture with one red has no pixel heads."""
+    reds = [i for i, c in enumerate(chans) if c[1] == "red"]
+    if len(reds) < 2:
+        return list(range(len(chans))), []
+    size = len(chans) - reds[-1]
+    starts = []
+    for r in reversed(reds):
+        block = chans[r:r + size]
+        if r + size * (len(starts) + 1) != len(chans) or len(block) != size \
+                or any(c[1] not in COLOURS for c in block):
+            break
+        starts.insert(0, r)
+    if len(starts) < 2:
+        return list(range(len(chans))), []
+    return list(range(starts[0])), [list(range(s, s + size)) for s in starts]
+
+
+def flatten(chans):
+    """BK channels -> [(offset, channel type, is fine byte)]; a 16 bit channel takes two offsets."""
+    flat = []
+    for dmx, ctype, wide in chans:
+        flat.append((dmx - 1, ctype, False))
+        if wide:
+            flat.append((dmx, ctype, True))
+    return flat
+
+
+def kind(flat, heads):
+    kinds = {c[1] for c in flat}
+    if {"pan", "tilt"} <= kinds:
+        return "head"
+    if heads:
+        return "bar"
+    if "haze" in kinds:
+        return "hazer"
+    if "red" in kinds:
+        return "wash"
+    return "spot"
+
+
+def channel_map(flat, idxs):
+    """role -> offset for the first channel of each role; fine bytes as <role>Fine."""
+    out = {}
+    for i in idxs:
+        off, ctype, fine = flat[i]
+        role = ROLES.get(ctype)
+        if role:
+            out.setdefault(role + ("Fine" if fine else ""), off)
+    return out
+
+
+# rough rig in metres: x across the stage (0 = centre), y depth (+ = towards the audience), z up
+ROWS = {"bar": (0.5, 0.0, 0), "head": (1.5, 0.0, 0), "wash": (3.0, 5.0, -60),
+        "spot": (4.5, 5.0, -60), "hazer": (0.0, 0.0, 0)}
+WIDTH = 12.0
+
+
+def viewer_patch(patch, types, unis):
+    by_kind = {}
+    out = []
+    for fid, name, tkey, itf, addr in sorted(patch, key=lambda p: p[0]):
+        flat = flatten(types[tkey][1])
+        master, heads = layout(flat)
+        k = kind(flat, heads)
+        fx = {"id": fid, "name": name, "kind": k, "universe": unis[itf], "address": addr,
+              "channels": channel_map(flat, master), "pixels": [channel_map(flat, h) for h in heads]}
+        by_kind.setdefault(k, []).append(fx)
+        out.append(fx)
+    for k, fxs in by_kind.items():
+        y, z, tilt = ROWS[k]
+        step = WIDTH / (len(fxs) + 1)
+        for i, fx in enumerate(fxs):
+            fx["pos"] = [round(-WIDTH / 2 + step * (i + 1), 2), y, z]
+            fx["aim"] = tilt
+    return out
+
+
+# ---------------------------------------------------------------- BK: send to the viewer
+
+def target(addr, value):
+    return {"value": value, "controlAddress": addr, "enabled": True, "type": "Target",
+            "niceName": "Output Universe", "customizable": False, "removable": True,
+            "description": "Target module to send the raw data to", "hideInEditor": False,
+            "feedbackOnly": False}
+
+
+def add_sacn(d, unis):
+    """Add one sACN interface per universe and pass every source interface through to it."""
+    items = [i for i in d["interfaces"]["items"] if not is_viz(i["niceName"])]
+    for itf in items:
+        thru = itf.setdefault("containers", {}).setdefault("pass_through", {})
+        ps = [q for q in thru.get("parameters", [])
+              if not str(q.get("value", "")).startswith(tuple(f"/interfaces/{p}" for p in VIZ_PREFIXES))]
+        key = "/" + short_name(itf["niceName"])
+        if key in unis:
+            suffix = str(len(ps)) if ps else ""
+            ps.append(target(f"/outputUniverse{suffix}", f"/interfaces/{VIZ_PREFIX}{unis[key]}"))
+        if ps:
+            thru["parameters"] = ps
+        else:
+            thru.pop("parameters", None)
+    for u in sorted(unis.values()):
+        items.append({"parameters": [{"value": True, "controlAddress": "/enabled"},
+                                     {"value": "sACN", "controlAddress": "/dmxType"}],
+                      "niceName": f"{VIZ_PREFIX}{u}", "type": "DMX",
+                      "containers": {"sACN": {"parameters": [
+                          {"value": u, "hexMode": False, "controlAddress": "/universe"},
+                          {"value": False, "controlAddress": "/multicast"},
+                          {"value": SACN_HOST, "controlAddress": "/remoteHost"},
+                          {"value": SACN_PORT, "hexMode": False, "controlAddress": "/remotePort"}]}}})
+    d["interfaces"]["items"] = items
+
+
+# ---------------------------------------------------------------- Unreal project
+
+UPROJECT = {"FileVersion": 3, "EngineAssociation": "5.8", "Category": "", "Description": "",
+            "Plugins": [{"Name": n, "Enabled": True} for n in
+                        ("DMXEngine", "DMXProtocol", "PythonScriptPlugin", "EditorScriptingUtilities")]}
+
+PORT_GUID = "5A1C0DE0B1D64B7C9E0F0B1A2C3D4E5F"
+
+
+def engine_ini(n_universes):
+    return ("[/Script/DMXProtocol.DMXProtocolSettings]\n"
+            "bDefaultReceiveDMXEnabled=True\n"
+            "bAllFixturePatchesReceiveDMXInEditor=True\n"
+            '+InputPortConfigs=(PortName="BlinderKitten",ProtocolName="sACN",'
+            f'CommunicationType=Unicast,DeviceAddress="{SACN_HOST}",LocalUniverseStart=1,'
+            f"NumUniverses={n_universes},ExternUniverseStart=1,PriorityStrategy=Highest,Priority=0,"
+            f"PortGuid={PORT_GUID})\n\n"
+            "[/Script/EngineSettings.GameMapsSettings]\n"
+            "EditorStartupMap=/Game/Church.Church\n\n"
+            "[/Script/PythonScriptPlugin.PythonScriptPluginSettings]\n"
+            "bDeveloperMode=False\n")
+
+
+def write_project(root, fixtures, n_universes):
+    os.makedirs(os.path.join(root, "Config"), exist_ok=True)
+    py = os.path.join(root, "Content", "Python")
+    os.makedirs(py, exist_ok=True)
+    with open(os.path.join(root, PROJECT + ".uproject"), "w", encoding="utf-8") as f:
+        json.dump(UPROJECT, f, indent=1)
+    with open(os.path.join(root, "Config", "DefaultEngine.ini"), "w", encoding="utf-8") as f:
+        f.write(engine_ini(n_universes))
+    with open(os.path.join(py, "fixtures.json"), "w", encoding="utf-8") as f:
+        json.dump(fixtures, f, indent=1, ensure_ascii=False)
+    for name in ("init_unreal.py", "viz_look.py", "viz_scene.py"):
+        shutil.copy(os.path.join(HERE, "unreal", name), os.path.join(py, name))
+
+
+def main(src, dst_olga, project_dir):
+    with open(src, encoding="utf-8") as f:
+        d = json.load(f)
+    types = bk_types(d)
+    patch = bk_patch(d)
+    unknown = {p[2] for p in patch} - set(types)
+    if unknown:
+        sys.exit(f"fixtures use unknown fixture types: {sorted(unknown)}")
+    unis = universes(d, patch)
+    fixtures = viewer_patch(patch, types, unis)
+    write_project(project_dir, fixtures, len(unis))
+    add_sacn(d, unis)
+    with open(dst_olga, "w", encoding="utf-8") as f:
+        json.dump(d, f, ensure_ascii=False)
+    names = {"/" + short_name(i["niceName"]): i["niceName"] for i in d["interfaces"]["items"]}
+    print(f"{len(patch)} fixtures, sACN universes "
+          + ", ".join(f"{names[k]}={v}" for k, v in sorted(unis.items(), key=lambda x: x[1])))
+
+
+if __name__ == "__main__":
+    if len(sys.argv) != 4:
+        sys.exit(__doc__)
+    main(*sys.argv[1:])

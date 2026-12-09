@@ -1,0 +1,184 @@
+"""Unit tests for bk_viz.py and the viewer's DMX mapping (viz_look.py) on a synthetic showfile."""
+
+import json
+import sys
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+sys.path.insert(0, str(ROOT / "unreal"))
+import bk_viz as v
+import viz_look
+
+
+def ch(n, family, ctype, res=None):
+    ps = [{"value": f"/{family}/channelTypes/{ctype}", "controlAddress": "/channelType"},
+          {"value": n, "controlAddress": "/dmxChannel"}]
+    if res:
+        ps.append({"value": res, "controlAddress": "/resolution"})
+    return {"parameters": ps, "niceName": f"Channel {n}"}
+
+
+def ftype(name, chans):
+    return {"niceName": name, "containers": {"channels": {"items": chans}}}
+
+
+RGBWAUV = ["red", "green", "blue", "white", "amber", "uv"]
+BAR = [ch(1, "control", "masterDimmer"), ch(2, "control", "strobe")] \
+    + [ch(3 + i, "color", c) for i, c in enumerate(RGBWAUV)] + [ch(9, "control", "autoMode")] \
+    + [ch(10 + p * 6 + i, "color", c) for p in range(3) for i, c in enumerate(RGBWAUV)]
+PAR = [ch(1, "dimmer", "intensity")] + [ch(2 + i, "color", c) for i, c in enumerate(["red", "green", "blue"])] \
+    + [ch(5, "dimmer", "strobe")]
+HEAD = [ch(1, "position", "pan", "16bits"), ch(3, "position", "tilt"), ch(4, "dimmer", "intensity")]
+# Beam 230 in NewLevelChurch: fine bytes are their own channel types
+BEAM = [ch(1, "position", "pan"), ch(2, "position", "tilt"), ch(3, "position", "panFine"),
+        ch(4, "position", "tiltFine"), ch(5, "dimmer", "intensity")]
+
+
+def fixture(fid, name, tkey, itf, addr):
+    return {"parameters": [{"value": fid, "controlAddress": "/id"}, {"value": name, "controlAddress": "/name"},
+                           {"value": tkey, "controlAddress": "/fixtureType"}],
+            "containers": {"patch": {"items": [{"parameters": [
+                {"value": True, "controlAddress": "/enabled"}, {"value": itf, "controlAddress": "/interface"},
+                {"value": addr, "controlAddress": "/address"}]}]}}}
+
+
+def artnet(name, thru=None):
+    item = {"parameters": [{"value": "Art-Net", "controlAddress": "/dmxType"}], "niceName": name, "type": "DMX",
+            "containers": {"pass_through": {}, "artNet": {}}}
+    if thru:
+        item["containers"]["pass_through"]["parameters"] = [v.target("/outputUniverse", thru)]
+    return item
+
+
+def show():
+    return {
+        "interfaces": {"items": [artnet("HLAVNE SVETLA", thru="/interfaces/artnet221Uni0"),
+                                 {"niceName": "APC mini", "type": "MIDI", "containers": {}},
+                                 artnet("LED BAR 1-4"), artnet("artnet 221 uni 0")]},
+        "fixtureType": {"items": [ftype("LED Wall 3px", BAR), ftype("PAR (Generic)", PAR),
+                                  ftype("Beam 230", HEAD), ftype("Beam SNV", BEAM)]},
+        "fixture": {"items": [fixture(60, "PAR 1", "/par_Generic_", "/hlavneSVETLA", 408),
+                              fixture(21, "Beam 1", "/beam230", "/hlavneSVETLA", 344),
+                              fixture(80, "LED BAR 1", "/ledWall3px", "/ledBAR1_4", 121),
+                              fixture(22, "Beam 2", "/beamSNV", "/hlavneSVETLA", 360)]},
+    }
+
+
+def run(tmp_path, d):
+    src, olga, proj = tmp_path / "in.olga", tmp_path / "out.olga", tmp_path / "proj"
+    src.write_text(json.dumps(d), encoding="utf-8")
+    v.main(str(src), str(olga), str(proj))
+    fixtures = json.loads((proj / "Content" / "Python" / "fixtures.json").read_text(encoding="utf-8"))
+    return json.loads(olga.read_text(encoding="utf-8")), {f["id"]: f for f in fixtures}, proj
+
+
+def iface(d, name):
+    return next(i for i in d["interfaces"]["items"] if i["niceName"] == name)
+
+
+def test_short_name_matches_bk_addresses():
+    assert v.short_name("HLAVNE SVETLA") == "hlavneSVETLA"
+    assert v.short_name("LED BAR 1-4") == "ledBAR1_4"
+    assert v.short_name("PLL-panel") == "pLL_panel"
+    assert v.short_name("LED Flat Par 18x12W RGBW - 8ch A MODE") == "ledFlatPar18x12WRGBW_8chAMODE"
+
+
+def test_viewer_patch_channels_and_pixels(tmp_path):
+    _, fx, _ = run(tmp_path, show())
+    assert {i: (f["kind"], f["universe"], f["address"]) for i, f in fx.items()} == \
+        {60: ("wash", 1, 408), 21: ("head", 1, 344), 80: ("bar", 2, 121), 22: ("head", 1, 360)}
+    assert fx[60]["channels"] == {"dimmer": 0, "red": 1, "green": 2, "blue": 3, "strobe": 4}
+    assert fx[21]["channels"] == {"pan": 0, "panFine": 1, "tilt": 2, "dimmer": 3}
+    bar = fx[80]
+    assert bar["channels"]["dimmer"] == 0 and bar["channels"]["red"] == 2
+    assert [p["red"] for p in bar["pixels"]] == [9, 15, 21]
+    assert bar["pixels"][2]["uv"] == 26
+
+
+def test_project_files(tmp_path):
+    _, _, proj = run(tmp_path, show())
+    up = json.loads((proj / "NewLevelChurchViz.uproject").read_text(encoding="utf-8"))
+    assert {p["Name"] for p in up["Plugins"]} >= {"DMXEngine", "DMXProtocol", "PythonScriptPlugin"}
+    ini = (proj / "Config" / "DefaultEngine.ini").read_text(encoding="utf-8")
+    assert 'ProtocolName="sACN"' in ini and "CommunicationType=Unicast" in ini and "NumUniverses=2" in ini
+    assert v.PORT_GUID in ini
+    for name in ("init_unreal.py", "viz_scene.py", "viz_look.py"):
+        assert (proj / "Content" / "Python" / name).is_file()
+    assert v.PORT_GUID in (proj / "Content" / "Python" / "viz_scene.py").read_text(encoding="utf-8")
+
+
+def test_bk_copy_passes_each_universe_to_its_sacn_interface(tmp_path):
+    d, _, _ = run(tmp_path, show())
+    main = iface(d, "HLAVNE SVETLA")["containers"]["pass_through"]["parameters"]
+    assert [(t["controlAddress"], t["value"]) for t in main] == \
+        [("/outputUniverse", "/interfaces/artnet221Uni0"), ("/outputUniverse1", "/interfaces/viz1")]
+    assert iface(d, "LED BAR 1-4")["containers"]["pass_through"]["parameters"][0]["value"] == "/interfaces/viz2"
+    assert "parameters" not in iface(d, "artnet 221 uni 0")["containers"]["pass_through"]
+    sacn = {p["controlAddress"]: p["value"] for p in iface(d, "viz2")["containers"]["sACN"]["parameters"]}
+    assert sacn == {"/universe": 2, "/multicast": False, "/remoteHost": "127.0.0.1", "/remotePort": 5568}
+
+
+def test_rerun_replaces_old_qlc_and_viz_interfaces(tmp_path):
+    d, _, _ = run(tmp_path, show())
+    d["interfaces"]["items"].append({"niceName": "qlc1", "type": "DMX", "containers": {}})
+    iface(d, "LED BAR 1-4")["containers"]["pass_through"]["parameters"].append(
+        v.target("/outputUniverse1", "/interfaces/qlc2"))
+    d2, _, _ = run(tmp_path, d)
+    names = [i["niceName"] for i in d2["interfaces"]["items"]]
+    assert names == ["HLAVNE SVETLA", "APC mini", "LED BAR 1-4", "artnet 221 uni 0", "viz1", "viz2"]
+    assert [t["value"] for t in iface(d2, "LED BAR 1-4")["containers"]["pass_through"]["parameters"]] == \
+        ["/interfaces/viz2"]
+
+
+def test_unknown_interface_fails(tmp_path):
+    d = show()
+    d["fixture"]["items"].append(fixture(5, "X", "/par_Generic_", "/nowhere", 1))
+    with pytest.raises(SystemExit, match="unknown DMX interfaces"):
+        run(tmp_path, d)
+
+
+def frame(values):
+    data = bytearray(512)
+    for addr, value in values.items():
+        data[addr - 1] = value
+    return bytes(data)
+
+
+def test_look_wash_colour_and_dimmer(tmp_path):
+    _, fx, _ = run(tmp_path, show())
+    lk = viz_look.look(fx[60], {1: frame({408: 128, 411: 255})})
+    assert lk["intensity"] == pytest.approx(128 / 255)
+    assert lk["colour"] == (0.0, 0.0, 1.0)
+
+
+def test_look_head_pan_tilt_16bit(tmp_path):
+    _, fx, _ = run(tmp_path, show())
+    lk = viz_look.look(fx[21], {1: frame({344: 255, 345: 255, 346: 0, 347: 255})})
+    assert lk["pan"] == pytest.approx(270.0)
+    assert lk["tilt"] == pytest.approx(-135.0)
+    assert lk["intensity"] == 1.0
+
+
+def test_look_bar_pixels_follow_master(tmp_path):
+    _, fx, _ = run(tmp_path, show())
+    lk = viz_look.look(fx[80], {2: frame({121: 255, 121 + 9: 255, 121 + 16: 255})})
+    assert lk["pixels"] == [(1.0, 0.0, 0.0), (0.0, 1.0, 0.0), (0.0, 0.0, 0.0)]
+    dark = viz_look.look(fx[80], {2: frame({121 + 9: 255})})
+    assert dark["pixels"][0] == (0.0, 0.0, 0.0)
+
+
+def test_look_missing_universe_is_dark(tmp_path):
+    _, fx, _ = run(tmp_path, show())
+    lk = viz_look.look(fx[60], {})
+    assert lk["intensity"] == 0.0
+
+
+def test_look_head_with_separate_fine_channels(tmp_path):
+    _, fx, _ = run(tmp_path, show())
+    assert fx[22]["channels"] == {"pan": 0, "tilt": 1, "panFine": 2, "tiltFine": 3, "dimmer": 4}
+    lk = viz_look.look(fx[22], {1: frame({360: 128, 362: 0, 361: 255, 363: 255})})
+    assert lk["pan"] == pytest.approx((128 * 256) / 65535 * 540 - 270)
+    assert lk["tilt"] == pytest.approx(135.0)
