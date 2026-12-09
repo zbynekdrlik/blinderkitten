@@ -16,3 +16,8 @@ def test_packet_passes_qlc_check():
     assert (p[113] << 8) + p[114] == 3
     assert (p[123] << 8) + p[124] == 513
     assert p[126] == 255 and p[126 + 12:126 + 15] == b'\x07\x07\x07' and p[126 + 15] == 0
+
+
+def test_priority_byte():
+    p = sacn_send.packet(b'\x01' * 16, 1, bytearray(512), 0, 200)
+    assert p[108] == 200
