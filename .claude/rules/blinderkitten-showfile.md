@@ -37,8 +37,13 @@ paths:
 - Unreal visualiser (`tools/bk_viz.py`, project `E:\NewLevelChurchViz` on songs-snv): BK feeds it
   over sACN unicast 127.0.0.1:5568 through `pass_through` targets on each real interface, because
   Resolume owns Art-Net 6454. sACN needs E1.31 framing vector 2 (data).
-- QLC+ was dropped: its window is white on the real screen too, not only in captures.
-  Normal Snapshot captures GPU apps on songs-snv (Unreal, Resolume, the Epic launcher).
+- QLC+ 5 visualiser (#17, owner prefers it to Unreal): `tools/bk_qlc.py` writes the .qxw and .qxf
+  fixtures (`%USERPROFILE%\QLC+5\Fixtures`); it reads the same sACN feed as the Unreal path
+  (BK viz1..4, universes 1-4 on 127.0.0.1:5568), so the BK copy needs no change. Its 3D View is
+  black unless QLC+ runs on the NVIDIA GPU with OpenGL: per-app `GpuPreference=2;` under
+  `HKCU\Software\Microsoft\DirectX\UserGpuPreferences` and `QSG_RHI_BACKEND=opengl` (user env).
+  The earlier "white window" was the closed lid (#12), not QLC+. Launcher: desktop `QLC 3D NewLevelChurch.cmd`.
+  Normal Snapshot captures GPU apps on songs-snv (Unreal, Resolume, the Epic launcher, QLC+).
 - The Epic Games Launcher window is blank on songs-snv unless started with `-opengl`.
 - Unreal's sACN input keeps the last frame of a higher-priority source after it stops. After a
   `sacn_send.py ... 200` test, restart the editor before you judge BK's own output.
