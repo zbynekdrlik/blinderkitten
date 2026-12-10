@@ -24,10 +24,10 @@ MCP reply alone.
   moves; the fixtures' hardware strobe restarts on every DMX change and stays dark while moving):
   222 Strobe beamy (group 6, intensity), 223 Strobe parky (group 7, intensity), 221 Strobe bary
   (group 13, `/control/channelTypes/masterDimmer` — the 120ch bars have no intensity channel).
-  Relative mode, square curve, ~20 % on like a real strobe flash (keys 0 -> 1 Hold, 0.2 -> 0 Hold, curve origin 1 = on unchanged /
+  Relative mode, square curve, ~30 % on = a ~50 ms flash at the top speed (keys 0 -> 1 Hold, 0.3 -> 0 Hold, curve origin 1 = on unchanged /
   off -1), elements spread 0, layer 10 (layer 1 was overridden by the cuelists), Auto Start off.
   Bottom row r8 c1/c2/c3 = Effect Toggle 222/223/221; fader c5 "strobe" = Generic Actions
-  "Effect Speed" of the three, Max Speed 600 (= 10 flashes/s). The hardware-strobe cuelists
+  "Effect Speed" of the three, Max Speed 360 (= 6 flashes/s): a flash must last >= 2 DMX frames (~50 ms) or the 44 Hz DMX cable drops it (owner saw single bars not flashing with 20 ms flashes); Art-Net Target send rate 44 on all three outputs. The hardware-strobe cuelists
   42/62/74 stay in the show unused; their LTP output curves are the owner's (equal speed per
   fixture) — never "fix" them.
 - "Sila led" (fader c4) = multiplicator `ledBary` (0..0.2); the LED effects' `/size` follows it by
