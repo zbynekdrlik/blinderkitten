@@ -37,6 +37,12 @@ MCP reply alone.
 
 ## Gotchas
 
+- **Operators at the desk.** Do not cycle looks to test while they work (2026-12-10: the test switched
+  their colour and put back an old one). Check a new cue by its commands, start it once at most, and
+  read the live cue right before the switch to know what to put back.
+- LED bar 120ch: channels 3-8 = whole-bar colour, the 18 pixels start at channel 13 (R,G,B,W,A,UV each).
+  The LED BAR fader dims only the pixels, so read a pixel, not channel 3. A gradient = one command per
+  bar: Fixture 80-84, SubFixtures 1 Thru 18, each colour Value Thru Value To (Farby cues 12-16).
 - **Auto start.** A cuelist with `Auto start`/`Auto stop` starts/stops when its level leaves 0; an
   effect with `Auto Start / Stop` (BK default true) starts when its size leaves 0. Before wiring a
   fader to a level or size, turn these off unless the fader is meant to start the thing.
