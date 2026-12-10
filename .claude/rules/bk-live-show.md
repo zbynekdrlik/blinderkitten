@@ -40,6 +40,9 @@ MCP reply alone.
 Command order of every scene: (1) group 21 ALL = base colour; (2) LED bars 80-84, SubFixtures 1 thru 18 =
 gradient from the effect colour (bottom) to the base colour (top); (3) group 10 PARKY hlinik = the effect
 colour, the same as the bottom of the bars. New scenes one at a time, the owner checks each.
+(4) group 13 LED BAR, SubFixtures 0 = R,G,B,W,A,UV all 1: channels 3-8 of a bar are the TOTAL dimmers of
+each colour (QLC+ chart "Total Red Dim" ...). ALL writes the base colour there, so a base without green
+cuts the green of every pixel and the gradient disappears (owner: "nevidim prechod na led baroch").
 Cue 1 "DEFAULT svetlo modra" starts with BK.
 
 ## Gotchas
@@ -50,7 +53,7 @@ Cue 1 "DEFAULT svetlo modra" starts with BK.
 - **Operators at the desk.** Do not cycle looks to test while they work (2026-12-10: the test switched
   their colour and put back an old one). Check a new cue by its commands, start it once at most, and
   read the live cue right before the switch to know what to put back.
-- LED bar 120ch: channels 3-8 = whole-bar colour, the 18 pixels start at channel 13 (R,G,B,W,A,UV each).
+- LED bar 120ch: channels 3-8 = total dimmer per colour, the 18 pixels start at channel 13 (R,G,B,W,A,UV each).
   The LED BAR fader dims only the pixels, so read a pixel, not channel 3. A gradient = one command per
   bar: Fixture 80-84, SubFixtures 1 Thru 18, each colour Value Thru Value To (Farby cues 12-16).
 - **Auto start.** A cuelist with `Auto start`/`Auto stop` starts/stops when its level leaves 0; an
