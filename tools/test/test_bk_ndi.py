@@ -29,7 +29,7 @@ def test_adds_layout_two_stamps_and_two_buttons_keeping_the_rest():
     stamps = [params(s) for s in d["stamp"]["items"]]
     assert [(s["/id"], s["/averageColour"], s["/soloPool"], s["/layoutID"]) for s in stamps] == \
         [(1, False, 1, 2), (2, True, 1, 2)]
-    assert all(s["/ndiSource"] == "SONGS-SNV (BG)" for s in stamps)
+    assert all(s["/ndiSource"] == "SONGS-SNV (Arena - BG)" for s in stamps)  # Resolume names NDI outputs "<HOST> (Arena - <screen>)"
     btns = [params(b) for b in d["virtualButton"]["items"][1:]]
     assert [(b["/pageNumber"], b["/colNumber"], b["/rowNumber"]) for b in btns] == [(1, 5, 1), (1, 5, 2)]
     acts = [b["containers"]["genericActions"]["items"][0] for b in d["virtualButton"]["items"][1:]]
