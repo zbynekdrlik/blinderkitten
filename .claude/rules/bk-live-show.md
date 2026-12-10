@@ -35,8 +35,18 @@ MCP reply alone.
   reference. LED bars 80-84 use fixture type `/ledWallWash18x18WRGBWAUV_120ch` (ch1 master dimmer,
   ch2 strobe, ch3.. 18 px x R,G,B,W,A,UV). A second type "... - 108ch" exists: do not read that one.
 
+## Colour scenes (Farby 11), owner's rule 2026-12-10
+
+Command order of every scene: (1) group 21 ALL = base colour; (2) LED bars 80-84, SubFixtures 1 thru 18 =
+gradient from the effect colour (bottom) to the base colour (top); (3) group 10 PARKY hlinik = the effect
+colour, the same as the bottom of the bars. New scenes one at a time, the owner checks each.
+Cue 1 "DEFAULT svetlo modra" starts with BK.
+
 ## Gotchas
 
+- **Beam lamps.** Channel 16 "Lamp" of the beams defaults to 200 (lamp on); cuelist 9 "Lamp off" holds 103.
+  A BK restart drops cuelist 9, so it strikes lamps that were just switched off. Check cuelist 9 before any
+  restart and wait until the lamps are cold.
 - **Operators at the desk.** Do not cycle looks to test while they work (2026-12-10: the test switched
   their colour and put back an old one). Check a new cue by its commands, start it once at most, and
   read the live cue right before the switch to know what to put back.
@@ -65,10 +75,11 @@ MCP reply alone.
   CID 0), the node treated them as one source and dropped universe 3 (only one LED bar lit, #27).
   Check a node's ports with an ArtPoll: GoodOutput 0x80 = port receiving data. Identify nodes with
   an ArtPoll from dev1 (10.77.9.195, same /23) so replies do not land in Resolume on songs-snv.
-- Copy a universe to another node port in BK, not in the node (owner). A pass-through cannot be added
-  over MCP: duplicate an interface that already has one (GOVEE), change universe, host and target, and
-  chain it. Owner rule: a free node port carries a copy of the main lights. Now: HLAVNE SVETLA -> viz1 and
-  "snv02 uni 1" -> "snv01 uni 1" -> "snv01 uni 3" -> "snv01 uni 0" -> "artnet 221 uni 1" (.45 univ 2);
-  switching one of these off cuts every copy after it. "artnet 221 uni 0" is off (it sent zeros).
-  Compare the universes on the wire (claude_work\artnet_compare.py) BEFORE switching the node port.
+- Copy a universe to another node port in BK, not in the node (owner): a pass-through directly on
+  HLAVNE SVETLA, never a chain. Over MCP: `organic_add_controllable` type "Default" on its Pass-through,
+  then set the value to `/interfaces/<shortName>`. Owner rule: a free node port carries a copy of the main
+  lights. Now: viz1, snv02 uni 1, snv01 uni 0/1/2/3. "artnet 221 uni 0" is off (it sent zeros). Compare on
+  the wire with claude_work\artnet_compare.py.
+- Restart proof: `claude_work\swap.ps1` (normal close; `-NewExe <path> -KeepAs <sha>` swaps the exe
+  without the old BK's close) + `swap_analyse.py` (every frame to both nodes, counts darker channels).
 - A second launch of BlinderKitten.exe does not start a second BK: the running one reloads the show.
