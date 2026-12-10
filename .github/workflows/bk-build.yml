@@ -94,6 +94,12 @@ jobs:
             git -C Modules/juce_simpleweb apply "../../$p"
           done
           git -C Modules/juce_simpleweb diff --stat
+          # organicui-0*: our MCP additions (organicui-fix-* went into both builds above)
+          for p in ../ours/bk-patch/organicui-0*.patch; do
+            echo "applying $p to Modules/juce_organicui"
+            git -C Modules/juce_organicui apply --check "../../$p"
+            git -C Modules/juce_organicui apply "../../$p"
+          done
 
       - uses: microsoft/setup-msbuild@v2
 
@@ -286,6 +292,14 @@ jobs:
           set -euo pipefail
           python tools/test/bk_regress.py settings "$APPDATA/BlinderKitten/BlinderKitten.settings" --mcp
           python tools/test/bk_regress.py features run/patched/BlinderKitten.exe run/show.olga
+
+      - name: Pass-through outputs added over MCP survive a restart (#27)
+        if: ${{ !cancelled() && steps.shows.outcome == 'success' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          python tools/test/bk_regress.py settings "$APPDATA/BlinderKitten/BlinderKitten.settings" --mcp
+          python tools/test/bk_regress.py thru run/patched/BlinderKitten.exe run/show_startup.olga run/show_thru.olga
 
       - name: Baseline BK quits with exit code 0
         if: ${{ !cancelled() && steps.shows.outcome == 'success' }}

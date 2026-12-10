@@ -14,6 +14,7 @@ unpatched build and once with ours, then compare the two recordings.
     bk_regress.py go-tasks <in.olga> <out.olga> <cuelist> <first-last> [<first-last> ...]
     bk_regress.py restart <BlinderKitten.exe> <show.olga>
     bk_regress.py features <BlinderKitten.exe> <show.olga>
+    bk_regress.py thru <BlinderKitten.exe> <show.olga> <out.olga>
 
 Scenario (from the show itself): every cuelist: go, wait until the fade has ended (no DMX
 change for 0.5 s), record 1.5 s, off; then cuelist 10 on for the rest: every effect and carousel
@@ -44,6 +45,9 @@ where the colour cuelist faded up from black after the start.
 
 features checks bk-patch/0004 over MCP: a virtual button with the target type Stamp switches a stamp
 on and off (#20), and two sACN outputs to a host name arrive as two different E1.31 sources (#27).
+
+thru adds three pass-through outputs to the main interface over MCP, each must send exactly the main
+universe, also after the show is saved and BK is started again with it (#27).
 """
 import json
 import os
@@ -56,6 +60,7 @@ import time
 
 OSC_ADDR = ("127.0.0.1", 42000)
 PORTS = range(16454, 16466)
+THRU_PORTS = range(16470, 16473)
 SACN_PORT = 15568  # a free port for the sACN check, not the real 5568
 REC = 1.5  # record window of a step whose output stands still (a cuelist)
 MARGIN = 0.3  # added to every fade in and effect cycle
@@ -602,6 +607,62 @@ def features_check(exe, show):
         proc.wait()
 
 
+def thru_check(exe, show, out):
+    sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
+    import bk_mcp
+    socks = open_sockets()
+    copies = []
+    for port in THRU_PORTS:
+        s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        s.bind(("127.0.0.1", port))
+        s.setblocking(False)
+        copies.append((port, s))
+
+    def same_as_main(label):
+        collect(socks + copies, 6.0)
+        last = {p: dmx for p, _, dmx in collect(socks + copies, 1.5)}
+        lit = sum(1 for v in last.get(PORTS[0], b"") if v)
+        ok = [p for p in THRU_PORTS if last.get(p) == last.get(PORTS[0])]
+        print(f"{label}: main universe {lit} channels lit, identical copies on {ok}", flush=True)
+        if not lit or len(ok) != len(THRU_PORTS):
+            raise SystemExit(f"{label}: every pass-through must send the main universe")
+
+    if os.path.exists(out):
+        os.remove(out)
+    for label, path in (("added", show), ("after save and restart", out)):
+        proc = launch(exe, path)
+        try:
+            wait_for_output(socks, proc)
+            if path == show:
+                collect(socks, 5.0)
+                with open(bk_mcp.default_token_file(), encoding="utf-8") as f:
+                    client = bk_mcp.Client(f.read().strip()).connect()
+                interfaces = find(client, "Interfaces", address="/interfaces")["handle"]
+                main_itf = children(client, interfaces)["HLAVNE SVETLA"]["handle"]
+                for port in THRU_PORTS:
+                    itf = create(client, interfaces, "DMX", f"CI copy {port}")
+                    set_param(client, itf, "DMX Type", "Art-Net")
+                    time.sleep(0.5)
+                    output = children(client, children(client, itf)["ArtNet"]["handle"])["Output"]["handle"]
+                    set_param(client, output, "Remote Port", port)
+                    set_param(client, output, "Remote Host", "127.0.0.1")
+                    thru = client.call("organic_inspect", {"handle": children(client, main_itf)["Pass-through"]["handle"]})
+                    added = client.call("organic_add_controllable", {"handle": thru["handle"], "revision": thru["revision"],
+                                                                     "type": "Default"})
+                    target = client.call("organic_inspect", {"handle": itf})["address"]
+                    client.call("organic_set_value", {"handle": added["handle"], "revision": added["revision"], "value": target})
+            same_as_main(label)
+            if path == show:
+                client.call("bk_save", {"path": os.path.abspath(out)})
+        except BaseException:
+            bk_state(proc, "thru")
+            raise
+        finally:
+            proc.kill()
+            proc.wait()
+    return 0
+
+
 def main(argv):
     cmd = argv[0] if argv else ""
     if cmd == "settings":
@@ -635,6 +696,8 @@ def main(argv):
         with open(argv[2], "w", encoding="utf-8") as f:
             json.dump(d, f)
         return 0
+    if cmd == "thru":
+        return thru_check(argv[1], argv[2], argv[3])
     if cmd == "features":
         return features_check(argv[1], argv[2])
     if cmd == "restart":

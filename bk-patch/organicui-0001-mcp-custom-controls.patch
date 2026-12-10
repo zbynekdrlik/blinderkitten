@@ -1,0 +1,41 @@
+diff --git a/mcp/OrganicMcpProvider.cpp b/mcp/OrganicMcpProvider.cpp
+index 08e0520..7363027 100644
+--- a/mcp/OrganicMcpProvider.cpp
++++ b/mcp/OrganicMcpProvider.cpp
+@@ -146,6 +146,8 @@ var OrganicProvider::describe(const String& id, bool includeData)
+             for (auto* definition : ControllableFactory::getInstance()->controllableDefs)
+                 if (cc->userAddControllablesFilters.isEmpty() || cc->userAddControllablesFilters.contains(definition->controllableType))
+                     controllableTypes.add(definition->controllableType);
++        // a container that builds its own controls ("+" in the editor), e.g. the pass-through outputs of a DMX interface
++        if (cc->userCanAddControllables && cc->customUserCreateControllableFunc) controllableTypes.add("Default");
+         result.getDynamicObject()->setProperty("controllableTypes", controllableTypes);
+         if (auto* manager = dynamic_cast<ManagerAdapter*>(cc))
+         {
+@@ -345,6 +347,13 @@ void OrganicProvider::registerOperations()
+         [this](const var& args, Context&) { return transaction("Add controllable", [&]
+         {
+             auto* parent = container(args["handle"].toString());
++            if (parent->customUserCreateControllableFunc)
++            {
++                const int before = parent->controllables.size();
++                parent->customUserCreateControllableFunc(parent);
++                if (parent->controllables.size() != before + 1) throw Error(-32602, "The container did not add a control");
++                return describe(handle(parent->controllables.getLast()));
++            }
+             auto control = std::unique_ptr<Controllable>(ControllableFactory::createControllable(args["type"].toString()));
+             if (!control) throw Error(-32602, "Unsupported controllable type");
+             control->setNiceName(parent->getUniqueNameInContainer(args["name"].toString().isEmpty() ? args["type"].toString() : args["name"].toString()));
+@@ -355,9 +364,10 @@ void OrganicProvider::registerOperations()
+         [this](const var& args, const Context& c)
+         {
+             requireRevision(args); auto* parent = container(args["handle"].toString()); auto type = args["type"].toString();
+-            if (!parent->userCanAddControllables || parent->customUserCreateControllableFunc
+-                || (!parent->userAddControllablesFilters.isEmpty() && !parent->userAddControllablesFilters.contains(type))
+-                || !ControllableFactory::getTypesWithout({}).contains(type)) throw Error(-32602, "Container does not support this native controllable type");
++            const bool custom = parent->customUserCreateControllableFunc != nullptr;
++            if (!parent->userCanAddControllables || (custom && type != "Default")
++                || (!custom && ((!parent->userAddControllablesFilters.isEmpty() && !parent->userAddControllablesFilters.contains(type))
++                    || !ControllableFactory::getTypesWithout({}).contains(type)))) throw Error(-32602, "Container does not support this native controllable type");
+             c.require(creationCapabilities(parent, type));
+             for (auto* ancestor = parent; ancestor; ancestor = ancestor->parentContainer.get()) if (hasExecutableBehavior(ancestor)) c.require(advanced);
+             if (validateCreation) validateCreation(parent, type, c);
