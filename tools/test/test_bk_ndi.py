@@ -29,7 +29,7 @@ def test_adds_layout_two_stamps_and_two_buttons_keeping_the_rest():
     stamps = [params(s) for s in d["stamp"]["items"]]
     assert [(s["/id"], s["/averageColour"], s["/soloPool"], s["/layoutID"]) for s in stamps] == \
         [(1, False, 1, 2), (2, True, 1, 2)]
-    assert all(s["/ndiSource"] == "SONGS-SNV (BG)" for s in stamps)
+    assert all(s["/ndiSource"] == "SONGS-SNV (Arena - BG)" for s in stamps)  # Resolume names NDI outputs "<HOST> (Arena - <screen>)"
     btns = [params(b) for b in d["virtualButton"]["items"][1:]]
     assert [(b["/pageNumber"], b["/colNumber"], b["/rowNumber"]) for b in btns] == [(1, 5, 1), (1, 5, 2)]
     acts = [b["containers"]["genericActions"]["items"][0] for b in d["virtualButton"]["items"][1:]]
@@ -48,7 +48,7 @@ def test_colour_follows_the_pixel_and_white_is_pulled_to_zero():
     st = bk_ndi.add_ndi(show())["stamp"]["items"][0]
     maps = {m["niceName"]: params(m) for m in st["containers"]["pixelMappings"]["items"]}
     assert maps["Red"]["/pixelValue"] == "Red" and maps["Red"]["/outputRange"] == [0.0, 1.0]
-    assert maps["Intensity"]["/baseValue"] == 1.0 and maps["Intensity"]["/outputRange"] == [0.0, 0.0]
+    assert "Intensity" not in maps  # owner 2026-12-10: NDI only colours, intensity stays on the faders
     assert maps["White"]["/baseValue"] == 0.0 and maps["White"]["/outputRange"] == [0.0, 0.0]
     assert all(m["/stampMode"] == "Attracted" for m in maps.values())
 
