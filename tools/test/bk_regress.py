@@ -139,6 +139,12 @@ def scenario(show):
     return steps
 
 
+def record_seconds(settle, rec, waited):
+    """A cuelist that never stood still (settle None, waited STABLE_MAX) runs on its own: cuelist 43
+    lights one random beam at a time and 1.5 s can miss a beam, so it gets the longest window."""
+    return REC_MAX if settle is None and waited >= STABLE_MAX else rec
+
+
 def unchanged(last, frames):
     """Update last ({"port/uni": dmx}) with frames; True when no universe changed or appeared."""
     same = True
@@ -336,6 +342,7 @@ def record(exe, show, out):
             else:
                 collect(socks, settle)
                 waited = settle
+            rec = record_seconds(settle, rec, waited)
             env = envelope(collect(socks, rec))
             for cmd in after:
                 osc.sendto(osc_message(*cmd), OSC_ADDR)
@@ -491,8 +498,9 @@ def reload_check(exe, show, settle=12.0):
         back = {p for p, _, _ in collect(socks, 2.0)}
         print(f"RELOAD: {len(frames)} frames, darker than before: {len(bad)} channels "
               f"{dict(list(bad.items())[:8])}, ports sending again {len(back)} of {len(look)}", flush=True)
+        problems = []
         if bad or back != set(look):
-            raise SystemExit("opening a show over the running one must keep the look and send again")
+            problems.append("opening a show over the running one must keep the look and send again")
 
         damaged = os.path.abspath(show) + ".damaged.olga"
         with open(damaged, "w", encoding="utf-8") as f:
@@ -513,7 +521,9 @@ def reload_check(exe, show, settle=12.0):
         sent = len(collect(socks, 3.0))
         print(f"DAMAGED SHOW: {sent} frames in 3 s from an output added after it", flush=True)
         if not sent:
-            raise SystemExit("the DMX output stays held after a show that could not be loaded")
+            problems.append("the DMX output stays held after a show that could not be loaded")
+        if problems:
+            raise SystemExit("; ".join(problems))
         return 0
     except BaseException:
         bk_state(proc, "reload")
