@@ -206,6 +206,7 @@ jobs:
           set -euo pipefail
           python tools/test/mk_loopback.py run/NewLevelChurch_v4.olga run/show.olga
           python tools/bk_startup.py run/show.olga run/show_startup.olga 10
+          python tools/test/bk_regress.py go-tasks run/show_startup.olga run/show_restart.olga 10 11-11 22-24
 
       - name: Record the baseline
         shell: bash
@@ -267,6 +268,16 @@ jobs:
           set -euo pipefail
           python tools/test/bk_regress.py settings "$APPDATA/BlinderKitten/BlinderKitten.settings" --mcp
           python tools/test/bk_regress.py quit run/patched/BlinderKitten.exe run/show.olga quit-patched
+
+      # Live restart 2026-12-10 14:12 (#19): the close sent zeros, which the node held for 7 s, and the
+      # colour cuelist that the startup cue starts faded up from black.
+      - name: A restart of the patched BK shows no blackout (#19)
+        if: ${{ !cancelled() && steps.shows.outcome == 'success' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          python tools/test/bk_regress.py settings "$APPDATA/BlinderKitten/BlinderKitten.settings" --mcp
+          python tools/test/bk_regress.py restart run/patched/BlinderKitten.exe run/show_restart.olga
 
       - name: Baseline BK quits with exit code 0
         if: ${{ !cancelled() && steps.shows.outcome == 'success' }}

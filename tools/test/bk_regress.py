@@ -11,6 +11,8 @@ unpatched build and once with ours, then compare the two recordings.
     bk_regress.py mcp <BlinderKitten.exe> <show.olga>
     bk_regress.py mcp-starts <BlinderKitten.exe> <show.olga> <times>
     bk_regress.py quit <BlinderKitten.exe> <show.olga> [screenshot label]
+    bk_regress.py go-tasks <in.olga> <out.olga> <cuelist> <first-last> [<first-last> ...]
+    bk_regress.py restart <BlinderKitten.exe> <show.olga>
 
 Scenario (from the show itself): every cuelist: go, wait until the fade has ended (no DMX
 change for 0.5 s), record 1.5 s, off; then cuelist 10 on for the rest: every effect and carousel
@@ -32,6 +34,12 @@ the effect manager, creates an effect, checks it is there, removes it again. Exi
 
 quit opens the show, closes BK like its window close button and exits 1 unless BK ends with
 exit code 0 within 60 s (File > Quit crashed 0xc0000005 on songs-snv).
+
+restart is the owner's rule "a BK restart must not show any blackout" (#19): the Art-Net node holds
+the last frame BK sent, so (start) the very first frame BK sends must already be the settled look
+and (quit) no frame sent after the close request may be darker than the look before it. go-tasks
+makes the show for it: the first cue of <cuelist> also starts other cuelists, like the live show,
+where the colour cuelist faded up from black after the start.
 """
 import json
 import os
@@ -173,6 +181,30 @@ def compare(base, patched, tol=4):
                 if bad:
                     diffs.append(f"{name} {key} {which}: {len(bad)} channels differ, first {bad[:5]}")
     return diffs
+
+
+def darker(reference, frames, tol=10):
+    """Channels that a later frame shows darker than the reference look.
+    reference: {port: dmx}, frames: [(port, universe, dmx)]; -> {(port, channel): (reference, lowest)}"""
+    out = {}
+    for port, _, dmx in frames:
+        for i, (ref, v) in enumerate(zip(reference.get(port, b""), dmx)):
+            if ref - v > tol:
+                key = (port, i + 1)
+                out[key] = (ref, min(v, out.get(key, (ref, 255))[1]))
+    return out
+
+
+def add_go_tasks(show, cuelist_id, ranges):
+    """The first cue of the cuelist also goes the cuelists first..last of every range."""
+    cl = next(c for c in show["cuelist"]["items"] if c["niceName"].split(" - ")[0] == str(cuelist_id))
+    tasks = cl["containers"]["cues"]["items"][0]["containers"].setdefault("tasks", {}).setdefault("items", [])
+    for first, last in ranges:
+        tasks.append({"parameters": [{"value": first, "hexMode": False, "controlAddress": "/targetID"},
+                                     {"value": True, "controlAddress": "/targetThru"},
+                                     {"value": last, "hexMode": False, "controlAddress": "/targetIDTo"}],
+                      "niceName": f"Go cuelist {first} thru {last}", "type": "Task"})
+    return show
 
 
 def settings_xml(mcp=False):
@@ -366,6 +398,42 @@ def quit_check(exe, show, label, timeout=60):
     return 0 if proc.returncode == 0 else 1
 
 
+def restart_check(exe, show, settle=12.0):
+    """0 = the lights show no blackout over a BK start and a BK close, 1 = they do."""
+    socks = open_sockets()
+    proc = launch(exe, show)
+    try:
+        wait_started = time.time()
+        first = {}
+        while time.time() - wait_started < 180 and not first:
+            if proc.poll() is not None:
+                raise SystemExit(f"BK exited with code {proc.returncode:#x} before sending DMX")
+            frames = collect(socks, 0.2)
+            for f in frames:
+                first.setdefault(f[0], f)
+        starting = frames + collect(socks, settle)
+        look = {p: dmx for p, _, dmx in starting}  # the last frame of every port
+        lit = sum(1 for dmx in look.values() for v in dmx if v)
+        if not lit:
+            raise SystemExit("the settled look is all dark: nothing to check")
+        up = darker(look, starting)
+        close_gently(proc)
+        closing, end = [], time.time() + 60
+        while proc.poll() is None and time.time() < end:
+            closing += collect(socks, 0.1)
+        closing += collect(socks, 1.0)
+    finally:
+        if proc.poll() is None:
+            proc.kill()
+            proc.wait()
+    down = darker(look, closing)
+    print(f"look: {lit} channels lit on {len(look)} ports, {len(starting)} frames while starting, "
+          f"{len(closing)} frames after the close request, exit code {proc.returncode:#x}")
+    for name, bad in (("START: darker than the settled look", up), ("CLOSE: darker than before", down)):
+        print(f"{name}: {len(bad)} channels {dict(list(bad.items())[:8])}", flush=True)
+    return 1 if up or down else 0
+
+
 def find(client, query, scope=None, address=None):
     args = {"query": query, "limit": 200}
     if scope:
@@ -470,6 +538,15 @@ def main(argv):
         return mcp_starts(argv[1], argv[2], int(argv[3]))
     if cmd == "mcp":
         return mcp_check(argv[1], argv[2])
+    if cmd == "go-tasks":
+        with open(argv[1], encoding="utf-8") as f:
+            d = json.load(f)
+        add_go_tasks(d, int(argv[3]), [tuple(int(x) for x in r.split("-")) for r in argv[4:]])
+        with open(argv[2], "w", encoding="utf-8") as f:
+            json.dump(d, f)
+        return 0
+    if cmd == "restart":
+        return restart_check(argv[1], argv[2])
     if cmd == "quit":
         return quit_check(argv[1], argv[2], argv[3] if len(argv) > 3 else "quit")
     print(__doc__)

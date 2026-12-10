@@ -166,3 +166,19 @@ def test_close_gently_asks_the_window_to_close_and_never_forces(monkeypatch):
         pid = 4242
     r.close_gently(P())
     assert calls == [["taskkill", "/PID", "4242"]]
+
+
+def test_darker_finds_a_fade_up_and_a_blackout_but_not_the_same_look():
+    look = {16454: bytes([255, 20, 0])}
+    assert r.darker(look, [(16454, 0, bytes([255, 20, 0])), (16454, 0, bytes([250, 15, 90]))]) == {}
+    assert r.darker(look, [(16454, 0, bytes([100, 20, 0])), (16454, 0, bytes([0, 0, 0]))]) == {
+        (16454, 1): (255, 0), (16454, 2): (20, 0)}
+
+
+def test_add_go_tasks_makes_the_first_cue_start_the_other_cuelists():
+    cue = {"containers": {"tasks": {"items": [{"niceName": "Stop effect 1 thru 100"}]}}}
+    show = {"cuelist": {"items": [{"niceName": "10 - DEFAULT", "containers": {"cues": {"items": [cue]}}}]}}
+    r.add_go_tasks(show, 10, [(11, 11), (22, 24)])
+    tasks = cue["containers"]["tasks"]["items"]
+    assert [x["niceName"] for x in tasks] == ["Stop effect 1 thru 100", "Go cuelist 11 thru 11", "Go cuelist 22 thru 24"]
+    assert [q["value"] for q in tasks[2]["parameters"]] == [22, True, 24]
