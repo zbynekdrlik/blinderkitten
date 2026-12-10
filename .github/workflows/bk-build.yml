@@ -113,6 +113,9 @@ jobs:
     if: ${{ !cancelled() && (needs.build.result == 'success' || (github.event_name == 'workflow_dispatch' && inputs.artifacts_run != '')) }}
     runs-on: windows-2022
     timeout-minutes: 60
+    permissions:
+      contents: read
+      actions: read
     env:
       GH_TOKEN: ${{ github.token }}
     steps:
@@ -236,6 +239,7 @@ jobs:
         if: failure()
         shell: pwsh
         run: |
+          New-Item -ItemType Directory -Force run | Out-Null
           Add-Type -AssemblyName System.Windows.Forms,System.Drawing
           $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
           $bmp = New-Object System.Drawing.Bitmap $b.Width, $b.Height
