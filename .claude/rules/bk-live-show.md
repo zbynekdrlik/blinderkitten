@@ -49,5 +49,8 @@ MCP reply alone.
 - Back up the .olga before each change (`claude_work\NewLevelChurch_claude_v5.before-<what>.olga`)
   and `bk_save` after it.
 - Art-Net nodes 10.77.9.221 and 10.77.9.222 = LogicSync "Art-Net LAN33A-DMX4" (fw 265, 4 DMX
-  ports each); no web/telnet port; settings only right after power-up (owner). Identify nodes with
+  ports each, firmware V1.9). Web UI only for a while after power-up, then closed: it is a JSON
+  API — GET /json/artnet.txt|params.txt|network.txt, POST /json {"params.txt":{"refresh rate":44}}
+  (post a whole section: an empty object resets it), POST /json/action {"reboot":1}. .222: DMX
+  refresh 44 (was 40), failsafe hold, ports A/B uni 0, C uni 2, D uni 3. Identify nodes with
   an ArtPoll from dev1 (10.77.9.195, same /23) so replies do not land in Resolume on songs-snv.
