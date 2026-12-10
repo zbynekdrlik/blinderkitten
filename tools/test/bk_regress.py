@@ -11,6 +11,11 @@ unpatched build and once with ours, then compare the two recordings.
     bk_regress.py mcp <BlinderKitten.exe> <show.olga>
     bk_regress.py mcp-starts <BlinderKitten.exe> <show.olga> <times>
     bk_regress.py quit <BlinderKitten.exe> <show.olga> [screenshot label]
+    bk_regress.py go-tasks <in.olga> <out.olga> <cuelist> <first-last> [<first-last> ...]
+    bk_regress.py restart <BlinderKitten.exe> <show.olga>
+    bk_regress.py reload <BlinderKitten.exe> <show.olga>
+    bk_regress.py features <BlinderKitten.exe> <show.olga>
+    bk_regress.py thru <BlinderKitten.exe> <show.olga> <out.olga>
 
 Scenario (from the show itself): every cuelist: go, wait until the fade has ended (no DMX
 change for 0.5 s), record 1.5 s, off; then cuelist 10 on for the rest: every effect and carousel
@@ -32,6 +37,22 @@ the effect manager, creates an effect, checks it is there, removes it again. Exi
 
 quit opens the show, closes BK like its window close button and exits 1 unless BK ends with
 exit code 0 within 60 s (File > Quit crashed 0xc0000005 on songs-snv).
+
+restart is the owner's rule "a BK restart must not show any blackout" (#19): the Art-Net node holds
+the last frame BK sent, so (start) the very first frame BK sends must already be the settled look
+and (quit) no frame sent after the close request may be darker than the look before it. go-tasks
+makes the show for it: the first cue of <cuelist> also starts other cuelists, like the live show,
+where the colour cuelist faded up from black after the start.
+
+reload opens the show again over the running one (a second BlinderKitten.exe hands its file to the
+running BK), also while the output is still held: no frame may be darker and the output must come
+back. Then it opens a damaged show and adds an output: BK must send again, not stay held.
+
+features checks bk-patch/0004 over MCP: a virtual button with the target type Stamp switches a stamp
+on and off (#20), and two sACN outputs to a host name arrive as two different E1.31 sources (#27).
+
+thru adds three pass-through outputs to the main interface over MCP, each must send exactly the main
+universe, also after the show is saved and BK is started again with it (#27).
 """
 import json
 import os
@@ -44,6 +65,8 @@ import time
 
 OSC_ADDR = ("127.0.0.1", 42000)
 PORTS = range(16454, 16466)
+THRU_PORTS = range(16470, 16473)
+SACN_PORT = 15568  # a free port for the sACN check, not the real 5568
 REC = 1.5  # record window of a step whose output stands still (a cuelist)
 MARGIN = 0.3  # added to every fade in and effect cycle
 REC_MAX = 15.0  # longest record window, for very slow effects
@@ -116,6 +139,12 @@ def scenario(show):
     return steps
 
 
+def record_seconds(settle, rec, waited):
+    """A cuelist that never stood still (settle None, waited STABLE_MAX) runs on its own: cuelist 43
+    lights one random beam at a time and 1.5 s can miss a beam, so it gets the longest window."""
+    return REC_MAX if settle is None and waited >= STABLE_MAX else rec
+
+
 def unchanged(last, frames):
     """Update last ({"port/uni": dmx}) with frames; True when no universe changed or appeared."""
     same = True
@@ -173,6 +202,38 @@ def compare(base, patched, tol=4):
                 if bad:
                     diffs.append(f"{name} {key} {which}: {len(bad)} channels differ, first {bad[:5]}")
     return diffs
+
+
+def parse_sacn(pkt):
+    """-> (universe, cid, source name) of an E1.31 data packet, else None."""
+    if len(pkt) < 126 or pkt[4:16] != b"ASC-E1.17\x00\x00\x00":
+        return None
+    return (struct.unpack(">H", pkt[113:115])[0], bytes(pkt[22:38]),
+            pkt[44:108].split(b"\x00")[0].decode("utf-8"))
+
+
+def darker(reference, frames, tol=10):
+    """Channels that a later frame shows darker than the reference look.
+    reference: {port: dmx}, frames: [(port, universe, dmx)]; -> {(port, channel): (reference, lowest)}"""
+    out = {}
+    for port, _, dmx in frames:
+        for i, (ref, v) in enumerate(zip(reference.get(port, b""), dmx)):
+            if ref - v > tol:
+                key = (port, i + 1)
+                out[key] = (ref, min(v, out.get(key, (ref, 255))[1]))
+    return out
+
+
+def add_go_tasks(show, cuelist_id, ranges):
+    """The first cue of the cuelist also goes the cuelists first..last of every range."""
+    cl = next(c for c in show["cuelist"]["items"] if c["niceName"].split(" - ")[0] == str(cuelist_id))
+    tasks = cl["containers"]["cues"]["items"][0]["containers"].setdefault("tasks", {}).setdefault("items", [])
+    for first, last in ranges:
+        tasks.append({"parameters": [{"value": first, "hexMode": False, "controlAddress": "/targetID"},
+                                     {"value": True, "controlAddress": "/targetThru"},
+                                     {"value": last, "hexMode": False, "controlAddress": "/targetIDTo"}],
+                      "niceName": f"Go cuelist {first} thru {last}", "type": "Task"})
+    return show
 
 
 def settings_xml(mcp=False):
@@ -281,6 +342,7 @@ def record(exe, show, out):
             else:
                 collect(socks, settle)
                 waited = settle
+            rec = record_seconds(settle, rec, waited)
             env = envelope(collect(socks, rec))
             for cmd in after:
                 osc.sendto(osc_message(*cmd), OSC_ADDR)
@@ -366,6 +428,111 @@ def quit_check(exe, show, label, timeout=60):
     return 0 if proc.returncode == 0 else 1
 
 
+def restart_check(exe, show, settle=12.0):
+    """0 = the lights show no blackout over a BK start and a BK close, 1 = they do."""
+    sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
+    import bk_mcp
+    socks = open_sockets()
+    proc = launch(exe, show)
+    try:
+        wait_started = time.time()
+        first = {}
+        while time.time() - wait_started < 180 and not first:
+            if proc.poll() is not None:
+                raise SystemExit(f"BK exited with code {proc.returncode:#x} before sending DMX")
+            frames = collect(socks, 0.2)
+            for f in frames:
+                first.setdefault(f[0], f)
+        starting = frames + collect(socks, settle)
+        look = {p: dmx for p, _, dmx in starting}  # the last frame of every port
+        lit = sum(1 for dmx in look.values() for v in dmx if v)
+        if not lit:
+            raise SystemExit("the settled look is all dark: nothing to check")
+        up = darker(look, starting)
+        # started cuelists make the show "changed": without a save the close only opens "Save?"
+        with open(bk_mcp.default_token_file(), encoding="utf-8") as f:
+            client = bk_mcp.Client(f.read().strip()).connect()
+        client.call("bk_save", {"path": os.path.abspath(show)})
+        close_gently(proc)
+        closing, end = [], time.time() + 60
+        while proc.poll() is None and time.time() < end:
+            closing += collect(socks, 0.1)
+        if proc.poll() is None:
+            bk_state(proc, "restart")
+            raise SystemExit("BK did not close within 60 s: the close is not checked")
+        closing += collect(socks, 1.0)
+    finally:
+        if proc.poll() is None:
+            proc.kill()
+            proc.wait()
+    down = darker(look, closing)
+    print(f"look: {lit} channels lit on {len(look)} ports, {len(starting)} frames while starting, "
+          f"{len(closing)} frames after the close request, exit code {proc.returncode:#x}")
+    for name, bad in (("START: darker than the settled look", up), ("CLOSE: darker than before", down)):
+        print(f"{name}: {len(bad)} channels {dict(list(bad.items())[:8])}", flush=True)
+    return 1 if up or down or proc.returncode else 0
+
+
+def reload_check(exe, show, settle=12.0):
+    """0 = opening a show over a running one shows no blackout and never leaves the output held."""
+    sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
+    import bk_mcp
+
+    def connect():
+        with open(bk_mcp.default_token_file(), encoding="utf-8") as f:
+            return bk_mcp.Client(f.read().strip()).connect()
+
+    socks = open_sockets()
+    proc = launch(exe, show)
+    try:
+        wait_for_output(socks, proc)
+        look = {p: dmx for p, _, dmx in collect(socks, settle)}
+        if not any(v for dmx in look.values() for v in dmx):
+            raise SystemExit("the settled look is all dark: nothing to check")
+        connect().call("bk_save", {"path": os.path.abspath(show)})
+        frames = []
+        for gap in (0.5, 1.0, 2.0, 4.0, settle):
+            launch(exe, show).wait(60)  # exits by itself: the running BK opens the file
+            frames += collect(socks, gap)
+        bad = darker(look, frames)
+        back = {p for p, _, _ in collect(socks, 2.0)}
+        print(f"RELOAD: {len(frames)} frames, darker than before: {len(bad)} channels "
+              f"{dict(list(bad.items())[:8])}, ports sending again {len(back)} of {len(look)}", flush=True)
+        problems = []
+        if bad or back != set(look):
+            problems.append("opening a show over the running one must keep the look and send again")
+
+        damaged = os.path.abspath(show) + ".damaged.olga"
+        with open(damaged, "w", encoding="utf-8") as f:
+            json.dump({"metaData": None}, f)
+        launch(exe, damaged).wait(60)
+        collect(socks, 5.0)
+        client = connect()
+        interfaces = find(client, "Interfaces", address="/interfaces")["handle"]
+        left = list(children(client, interfaces))
+        if "HLAVNE SVETLA" in left:
+            raise SystemExit(f"the damaged show was not opened, still there: {left}")
+        itf = create(client, interfaces, "DMX", "CI after a damaged show")
+        set_param(client, itf, "DMX Type", "Art-Net")
+        time.sleep(0.5)
+        output = children(client, children(client, itf)["ArtNet"]["handle"])["Output"]["handle"]
+        set_param(client, output, "Remote Port", PORTS[0])
+        collect(socks, 1.0)
+        sent = len(collect(socks, 3.0))
+        print(f"DAMAGED SHOW: {sent} frames in 3 s from an output added after it", flush=True)
+        if not sent:
+            problems.append("the DMX output stays held after a show that could not be loaded")
+        if problems:
+            raise SystemExit("; ".join(problems))
+        return 0
+    except BaseException:
+        bk_state(proc, "reload")
+        raise
+    finally:
+        proc.kill()
+        proc.wait()
+
+
 def find(client, query, scope=None, address=None):
     args = {"query": query, "limit": 200}
     if scope:
@@ -444,6 +611,141 @@ def mcp_check(exe, show):
         proc.wait()
 
 
+def children(client, handle):
+    return {i["name"]: i for i in client.call("organic_browse", {"scope": handle, "limit": 200})["items"]}
+
+
+def set_param(client, handle, name, value):
+    q = children(client, handle)[name]
+    client.call("organic_set_value", {"handle": q["handle"], "revision": q["revision"], "value": value})
+
+
+def create(client, manager, type_name, name):
+    m = client.call("organic_inspect", {"handle": manager})
+    return client.call("organic_create", {"handle": manager, "revision": m["revision"], "type": type_name,
+                                          "name": name})["handle"]
+
+
+def features_check(exe, show):
+    sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
+    import bk_mcp
+    socks = open_sockets()
+    sacn = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    sacn.bind(("127.0.0.1", SACN_PORT))
+    sacn.settimeout(0.5)
+    osc = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    proc = launch(exe, show)
+    try:
+        wait_for_output(socks, proc)
+        collect(socks, 5.0)
+        with open(bk_mcp.default_token_file(), encoding="utf-8") as f:
+            client = bk_mcp.Client(f.read().strip()).connect()
+
+        stamp = create(client, find(client, "Stamp", address="/stamp")["handle"], "", "CI stamp")
+        set_param(client, stamp, "ID", 900)
+        if children(client, stamp)["Smoothing"]["value"] != 0:
+            raise SystemExit("Smoothing must be off by default")
+        button = create(client, find(client, "VirtualButton", address="/virtualButton")["handle"], "", "CI button")
+        for name, value in (("Page number", 9), ("Col number", 1), ("Row number", 1), ("Target type", "Stamp"),
+                            ("Target ID", 900), ("Stamp Action", "Toggle")):
+            set_param(client, button, name, value)
+        for want in (True, False):
+            osc.sendto(osc_message("/virtbutton/9/1/1", 1.0), OSC_ADDR)
+            osc.sendto(osc_message("/virtbutton/9/1/1", 0.0), OSC_ADDR)
+            time.sleep(1.0)
+            got = children(client, stamp)["is ON"]["value"]
+            print(f"stamp button pressed: is ON {got}", flush=True)
+            if got is not want:
+                raise SystemExit(f"stamp is ON {got} after the button press, expected {want}")
+
+        interfaces = find(client, "Interfaces", address="/interfaces")["handle"]
+        for universe in (3, 4):
+            itf = create(client, interfaces, "DMX", f"CI sACN {universe}")
+            set_param(client, itf, "DMX Type", "sACN")
+            time.sleep(0.5)
+            device = children(client, itf)["sACN"]["handle"]
+            for name, value in (("Multicast", False), ("Remote Port", SACN_PORT), ("Universe", universe),
+                                ("Remote Host", "localhost")):
+                set_param(client, device, name, value)
+        sources, end = {}, time.time() + 5
+        while time.time() < end:
+            try:
+                got = parse_sacn(sacn.recv(1024))
+            except TimeoutError:
+                continue
+            if got:
+                sources[got[0]] = got[1:]
+        print("sACN sources:", {u: (cid.hex(), name) for u, (cid, name) in sources.items()}, flush=True)
+        cids = {sources[u][0] for u in (3, 4) if u in sources}
+        if len(cids) != 2 or bytes(16) in cids:
+            raise SystemExit("universes 3 and 4 must arrive at the host name, each with its own CID")
+        if {name for _, name in sources.values()} != {"BlinderKitten"}:
+            raise SystemExit("the sACN source name must be the Node Name")
+        return 0
+    except BaseException:
+        bk_state(proc, "features")
+        raise
+    finally:
+        proc.kill()
+        proc.wait()
+
+
+def thru_check(exe, show, out):
+    sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
+    import bk_mcp
+    socks = open_sockets()
+    copies = []
+    for port in THRU_PORTS:
+        s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        s.bind(("127.0.0.1", port))
+        s.setblocking(False)
+        copies.append((port, s))
+
+    def same_as_main(label):
+        collect(socks + copies, 6.0)
+        last = {p: dmx for p, _, dmx in collect(socks + copies, 1.5)}
+        lit = sum(1 for v in last.get(PORTS[0], b"") if v)
+        ok = [p for p in THRU_PORTS if last.get(p) == last.get(PORTS[0])]
+        print(f"{label}: main universe {lit} channels lit, identical copies on {ok}", flush=True)
+        if not lit or len(ok) != len(THRU_PORTS):
+            raise SystemExit(f"{label}: every pass-through must send the main universe")
+
+    if os.path.exists(out):
+        os.remove(out)
+    for label, path in (("added", show), ("after save and restart", out)):
+        proc = launch(exe, path)
+        try:
+            wait_for_output(socks, proc)
+            if path == show:
+                collect(socks, 5.0)
+                with open(bk_mcp.default_token_file(), encoding="utf-8") as f:
+                    client = bk_mcp.Client(f.read().strip()).connect()
+                interfaces = find(client, "Interfaces", address="/interfaces")["handle"]
+                main_itf = children(client, interfaces)["HLAVNE SVETLA"]["handle"]
+                for port in THRU_PORTS:
+                    itf = create(client, interfaces, "DMX", f"CI copy {port}")
+                    set_param(client, itf, "DMX Type", "Art-Net")
+                    time.sleep(0.5)
+                    output = children(client, children(client, itf)["ArtNet"]["handle"])["Output"]["handle"]
+                    set_param(client, output, "Remote Port", port)
+                    set_param(client, output, "Remote Host", "127.0.0.1")
+                    thru = client.call("organic_inspect", {"handle": children(client, main_itf)["Pass-through"]["handle"]})
+                    added = client.call("organic_add_controllable", {"handle": thru["handle"], "revision": thru["revision"],
+                                                                     "type": "Default"})
+                    target = client.call("organic_inspect", {"handle": itf})["address"]
+                    client.call("organic_set_value", {"handle": added["handle"], "revision": added["revision"], "value": target})
+            same_as_main(label)
+            if path == show:
+                client.call("bk_save", {"path": os.path.abspath(out)})
+        except BaseException:
+            bk_state(proc, "thru")
+            raise
+        finally:
+            proc.kill()
+            proc.wait()
+    return 0
+
+
 def main(argv):
     cmd = argv[0] if argv else ""
     if cmd == "settings":
@@ -470,6 +772,21 @@ def main(argv):
         return mcp_starts(argv[1], argv[2], int(argv[3]))
     if cmd == "mcp":
         return mcp_check(argv[1], argv[2])
+    if cmd == "go-tasks":
+        with open(argv[1], encoding="utf-8") as f:
+            d = json.load(f)
+        add_go_tasks(d, int(argv[3]), [tuple(int(x) for x in r.split("-")) for r in argv[4:]])
+        with open(argv[2], "w", encoding="utf-8") as f:
+            json.dump(d, f)
+        return 0
+    if cmd == "thru":
+        return thru_check(argv[1], argv[2], argv[3])
+    if cmd == "features":
+        return features_check(argv[1], argv[2])
+    if cmd == "restart":
+        return restart_check(argv[1], argv[2])
+    if cmd == "reload":
+        return reload_check(argv[1], argv[2])
     if cmd == "quit":
         return quit_check(argv[1], argv[2], argv[3] if len(argv) > 3 else "quit")
     print(__doc__)

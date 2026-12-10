@@ -144,3 +144,11 @@ def test_occupied_cell_fails(tmp_path):
     d["virtualButton"]["items"] = [vbutton(1, r, c, None, 59)]
     with pytest.raises(SystemExit, match="foreign button"):
         run(tmp_path, d)
+
+
+def test_led_master_fader_does_not_start_the_led_effects(tmp_path):
+    # their /size follows the "Sila led" master: with BK's default Auto Start / Stop the fader
+    # leaving 0 started all six at once (owner, songs-snv 2026-12-10)
+    d = run(tmp_path, show())
+    for fx_id in fx.LED_FX:
+        assert fx.val(effect(d, fx_id), "/autoStart_Stop") is False

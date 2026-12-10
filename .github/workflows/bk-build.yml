@@ -1,6 +1,6 @@
 # Builds BlinderKitten 1.0.1b99 (the version on songs-snv) twice: unpatched (baseline) and with
 # our patches from bk-patch/: 0001 startup cuelist (#19), 0002 Stamp average colour (#20),
-# 0003 MCP server (#21); both builds get the upstream crash fixes bk-patch/fix-* and organicui-fix-*. Then runs both with the real show on loopback and fails when the patched
+# 0003 MCP server (#21), 0004 no blackout on a restart (#19), Stamp button + smoothing (#20), sACN host name + CID (#27); both builds get the upstream crash fixes bk-patch/fix-* and organicui-fix-*. Then runs both with the real show on loopback and fails when the patched
 # build's DMX output differs from the baseline's (tools/test/bk_regress.py).
 # Only BlinderKitten.exe is replaced on the machine: the DLLs of the official 1.0.1b99 install stay.
 name: BlinderKitten build
@@ -94,6 +94,12 @@ jobs:
             git -C Modules/juce_simpleweb apply "../../$p"
           done
           git -C Modules/juce_simpleweb diff --stat
+          # organicui-0*: our MCP additions (organicui-fix-* went into both builds above)
+          for p in ../ours/bk-patch/organicui-0*.patch; do
+            echo "applying $p to Modules/juce_organicui"
+            git -C Modules/juce_organicui apply --check "../../$p"
+            git -C Modules/juce_organicui apply "../../$p"
+          done
 
       - uses: microsoft/setup-msbuild@v2
 
@@ -206,6 +212,7 @@ jobs:
           set -euo pipefail
           python tools/test/mk_loopback.py run/NewLevelChurch_v4.olga run/show.olga
           python tools/bk_startup.py run/show.olga run/show_startup.olga 10
+          python tools/test/bk_regress.py go-tasks run/show_startup.olga run/show_restart.olga 10 11-11 22-24
 
       - name: Record the baseline
         shell: bash
@@ -267,6 +274,40 @@ jobs:
           set -euo pipefail
           python tools/test/bk_regress.py settings "$APPDATA/BlinderKitten/BlinderKitten.settings" --mcp
           python tools/test/bk_regress.py quit run/patched/BlinderKitten.exe run/show.olga quit-patched
+
+      # Live restart 2026-12-10 14:12 (#19): the close sent zeros, which the node held for 7 s, and the
+      # colour cuelist that the startup cue starts faded up from black.
+      - name: A restart of the patched BK shows no blackout (#19)
+        if: ${{ !cancelled() && steps.shows.outcome == 'success' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          python tools/test/bk_regress.py settings "$APPDATA/BlinderKitten/BlinderKitten.settings" --mcp
+          python tools/test/bk_regress.py restart run/patched/BlinderKitten.exe run/show_restart.olga
+
+      - name: Opening a show over a running one keeps the lights, a damaged one does not freeze them (#19)
+        if: ${{ !cancelled() && steps.shows.outcome == 'success' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          python tools/test/bk_regress.py settings "$APPDATA/BlinderKitten/BlinderKitten.settings" --mcp
+          python tools/test/bk_regress.py reload run/patched/BlinderKitten.exe run/show_restart.olga
+
+      - name: Stamp button and sACN sources (#20, #27)
+        if: ${{ !cancelled() && steps.shows.outcome == 'success' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          python tools/test/bk_regress.py settings "$APPDATA/BlinderKitten/BlinderKitten.settings" --mcp
+          python tools/test/bk_regress.py features run/patched/BlinderKitten.exe run/show.olga
+
+      - name: Pass-through outputs added over MCP survive a restart (#27)
+        if: ${{ !cancelled() && steps.shows.outcome == 'success' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          python tools/test/bk_regress.py settings "$APPDATA/BlinderKitten/BlinderKitten.settings" --mcp
+          python tools/test/bk_regress.py thru run/patched/BlinderKitten.exe run/show_startup.olga run/show_thru.olga
 
       - name: Baseline BK quits with exit code 0
         if: ${{ !cancelled() && steps.shows.outcome == 'success' }}

@@ -1,0 +1,88 @@
+---
+paths:
+  - "tools/bk_*.py"
+  - "bk-patch/**"
+  - "tools/test/bk_regress.py"
+---
+# Live show edits on songs-snv (BlinderKitten over MCP)
+
+Owner rule (2026-12-10, after two auto-start mistakes): **every live change is tested the way the
+operator uses it before reporting it done** — move the real fader / press the real button in the
+BK UI (fleet `Move` drag / `Click` on songs-snv) and read the result: cuelist/effect `is On`, the
+levels, and the DMX on BK's sACN viz copy (`127.0.0.1:5568`, passive, universes 1-4). Return
+everything to the state found (faders, on/off) afterwards. Never report a show change from the
+MCP reply alone.
+
+## Show map (NewLevelChurch_claude_v5.olga)
+
+- Virtual button columns follow the fader columns: c1 BEAM SNV, c2 Parky, c3 LED BAR,
+  c4 Sila led, c5 strobe, c6 speed. Put a new button in the column of what it controls.
+- Cuelists: 10 DEFAULT (startup; its cue tasks go Farby 11 and the fader brightness cuelists
+  22 BEAM SNV, 23 Parky, 24 LED BAR; 1 Chvalici and 2 Pastor are people spots, not started), 11 Farby (cue 1 "DEFAULT svetlo modra"),
+  24 LED BAR (LED bar background level, fader c3 = HTP), 42 Beam strobe, 62 PAR strobe,
+  74 LED bar strobe (cue "LED BAR strobe", fixture 80-84 strobe 1.0).
+- Strobe = SOFTWARE strobe effects (owner wants the speed to change smoothly while the fader
+  moves; the fixtures' hardware strobe restarts on every DMX change and stays dark while moving):
+  222 Strobe beamy (group 6, intensity), 223 Strobe parky (group 7, intensity), 221 Strobe bary
+  (group 13, `/control/channelTypes/masterDimmer` — the 120ch bars have no intensity channel).
+  Relative mode, square curve, ~40 % on = a ~50 ms flash at the top speed (keys 0 -> 1 Hold, 0.4 -> 0 Hold, curve origin 1 = on unchanged /
+  off -1), elements spread 0, layer 10 (layer 1 was overridden by the cuelists), Auto Start off.
+  Bottom row r8 c1/c2/c3 = Effect Toggle 222/223/221; fader c5 "strobe" = Generic Actions
+  "Effect Speed" of the three, Max Speed 420 (= 7 flashes/s), plus "Effect size multiplier" From 0 To 50 of the three (fader 0 = no strobe effect, lights stay lit; owner: "ked stiahnem packu tak maju svietit vzdy"): a flash must last >= 2 DMX frames (~50 ms) or the 44 Hz DMX cable drops it (owner saw single bars not flashing with 20 ms flashes); Art-Net Target send rate 44 on all three outputs. The hardware-strobe cuelists
+  42/62/74 stay in the show unused; their LTP output curves are the owner's (equal speed per
+  fixture) — never "fix" them.
+- "Sila led" (fader c4) = multiplicator `ledBary` (0..0.2); the LED effects' `/size` follows it by
+  reference. LED bars 80-84 use fixture type `/ledWallWash18x18WRGBWAUV_120ch` (ch1 master dimmer,
+  ch2 strobe, ch3.. 18 px x R,G,B,W,A,UV). A second type "... - 108ch" exists: do not read that one.
+
+## Colour scenes (Farby 11), owner's rule 2026-12-10
+
+Command order of every scene: (1) group 21 ALL = base colour; (2) LED bars 80-84, SubFixtures 1 thru 18 =
+gradient from the effect colour (bottom) to the base colour (top); (3) group 10 PARKY hlinik = the effect
+colour, the same as the bottom of the bars. New scenes one at a time, the owner checks each.
+(4) group 13 LED BAR, SubFixtures 0 = R,G,B,W,A,UV all 1: channels 3-8 of a bar are the TOTAL dimmers of
+each colour (QLC+ chart "Total Red Dim" ...). ALL writes the base colour there, so a base without green
+cuts the green of every pixel and the gradient disappears (owner: "nevidim prechod na led baroch").
+Cue 1 "DEFAULT svetlo modra" starts with BK.
+
+## Gotchas
+
+- **Beam lamps.** Channel 16 "Lamp" of the beams defaults to 200 (lamp on); cuelist 9 "Lamp off" holds 103.
+  A BK restart drops cuelist 9, so it strikes lamps that were just switched off. Check cuelist 9 before any
+  restart and wait until the lamps are cold.
+- **Operators at the desk.** Do not cycle looks to test while they work (2026-12-10: the test switched
+  their colour and put back an old one). Check a new cue by its commands, start it once at most, and
+  read the live cue right before the switch to know what to put back.
+- LED bar 120ch: channels 3-8 = total dimmer per colour, the 18 pixels start at channel 13 (R,G,B,W,A,UV each).
+  The LED BAR fader dims only the pixels, so read a pixel, not channel 3. A gradient = one command per
+  bar: Fixture 80-84, SubFixtures 1 Thru 18, each colour Value Thru Value To (Farby cues 12-16).
+- **Auto start.** A cuelist with `Auto start`/`Auto stop` starts/stops when its level leaves 0; an
+  effect with `Auto Start / Stop` (BK default true) starts when its size leaves 0. Before wiring a
+  fader to a level or size, turn these off unless the fader is meant to start the thing.
+- Enum values over MCP take the option's display name ("Fixture", "Generic Actions", "Toggle");
+  the stored value is the key ("fixture", "actions", "toggle").
+- Switching a fader to Generic Actions activates every action item left in its list: remove
+  leftovers first.
+- A button cell that points at a nonexistent cuelist looks empty but still occupies the cell.
+- The first fleet `Click` after a pause was sometimes ignored by BK: read the state after every
+  click instead of counting clicks.
+- Back up the .olga before each change (`claude_work\NewLevelChurch_claude_v5.before-<what>.olga`)
+  and `bk_save` after it.
+- Art-Net nodes (owner names: artnet-snv01 10.77.9.221 -> .45, artnet-snv02 = 10.77.9.46 (was .222, done), artnet-snv03 .220 -> .47) = LogicSync "Art-Net LAN33A-DMX4" (fw 265, 4 DMX
+  ports each, firmware V1.9). Web UI only for a while after power-up, then closed: it is a JSON
+  API — GET /json/artnet.txt|params.txt|network.txt, POST /json {"params.txt":{"refresh rate":44}}
+  (post a whole section: an empty object resets it), POST /json/action {"reboot":1}. .222: DMX
+  refresh 40 (2026-12-10: no lights at 44, back at 40 they came on; NOT proven to be the cause, the sACN rollback and a node reboot happened at the same time; retry 44 only with the owner watching), failsafe hold, Art-Net, one universe per port on both nodes (A0 B1 C2 D3); BK HLAVNE SVETLA / LED BAR 1-4 /
+  LED BAR 5-8 send Art-Net to 10.77.9.46 univ 0/2/3. DO NOT use BK sACN for several universes to one
+  node until the CID patch is live: stock BK never writes its CID into the sACN packet (all streams
+  CID 0), the node treated them as one source and dropped universe 3 (only one LED bar lit, #27).
+  Check a node's ports with an ArtPoll: GoodOutput 0x80 = port receiving data. Identify nodes with
+  an ArtPoll from dev1 (10.77.9.195, same /23) so replies do not land in Resolume on songs-snv.
+- Copy a universe to another node port in BK, not in the node (owner): a pass-through directly on
+  HLAVNE SVETLA, never a chain. Over MCP: `organic_add_controllable` type "Default" on its Pass-through,
+  then set the value to `/interfaces/<shortName>`. Owner rule: a free node port carries a copy of the main
+  lights. Now: viz1, snv02 uni 1, snv01 uni 0/1/2/3. "artnet 221 uni 0" is off (it sent zeros). Compare on
+  the wire with claude_work\artnet_compare.py.
+- Restart proof: `claude_work\swap.ps1` (normal close; `-NewExe <path> -KeepAs <sha>` swaps the exe
+  without the old BK's close) + `swap_analyse.py` (every frame to both nodes, counts darker channels).
+- A second launch of BlinderKitten.exe does not start a second BK: the running one reloads the show.
