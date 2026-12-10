@@ -1,0 +1,41 @@
+---
+paths:
+  - "bk-patch/**"
+  - ".github/workflows/bk-build.yml"
+  - "tools/test/bk_regress.py"
+  - "tools/bk_mcp.py"
+---
+# Patched BlinderKitten: build, regression CI, install
+
+- **What runs on songs-snv.** `C:\Program Files\BlinderKitten\BlinderKitten.exe` is our build of
+  1.0.1b99 + `bk-patch/` (#19 startup cuelist, #20 Stamp average colour, #21 MCP, fix-* crash
+  fixes). The official exe is kept next to it as `BlinderKitten.exe.official` (rollback = copy it
+  back while BK is closed). Only the exe is replaced; the DLLs stay from the official install.
+- **Patch kinds.** `0*.patch` = our features, patched build only. `fix-*.patch` = upstream crash
+  fixes, applied to BOTH builds so the unpatched baseline is a stable reference. Make a patch in
+  a scratch clone of norbertrostaing/BlinderKitten at the tag, `git diff`, then `git apply --check`
+  all patches in CI order on a clean checkout before pushing.
+- **CI gate (`bk-build.yml`).** The regress job compares the DMX of both builds on the real show
+  (loopback copy), proves no blink at start, starts BK with MCP 10 times, and creates/removes an
+  effect over MCP. Test-only changes: `gh workflow run bk-build.yml --ref dev -f artifacts_run=<run>`
+  reuses the builds of an earlier run (saves ~50 min); the job needs `permissions: actions: read`.
+- **Crash dumps in CI.** BK inherits the runner's error mode (SEM_NOGPFAULTERRORBOX): a crash
+  then leaves no WER dump and no event 1000. `bk_regress.py` launches BK with
+  CREATE_DEFAULT_ERROR_MODE, so LocalDumps + the cdb step print the stack (patched PDB artifact).
+  Do not run BK under cdb: it stalls (no Art-Net in 25 s, MCP timeouts), and the crash hides.
+- **Known upstream bug, still open (#21).** File > Quit crashes with 0xc0000005, in the official
+  build and in ours. The show is saved before, but the next start may ask "Restore autosave ?":
+  answer No.
+- **Install / file transfer to songs-snv.** The public `airuleset.py share` URL is behind
+  Cloudflare Access (songs-snv gets a 64 KB login page). Use `share --private` and the LAN URL
+  `http://10.77.9.195:8818/...` with `curl.exe` on songs-snv, then compare SHA-256.
+  Sequence: File > Save (menu), File > Quit, swap the exe, start BK with the show
+  (`App launch` with the .olga path), check that DEFAULT runs.
+- **MCP on songs-snv.** Preferences > MCP, loopback `127.0.0.1:42002`, token in
+  `%APPDATA%\BlinderKitten\MCP\claude.token`. Client: `python C:\Users\newlevel\claude_work\bk_mcp.py
+  tools | call <tool> '<json>'` through the fleet Shell. `organic_browse` matches item names
+  (`Stamp`, `Effect`), not their children's names. OSC remote control stays OFF (it listened on the
+  whole LAN). Edit BlinderKitten.settings only while BK is closed: BK rewrites it on exit.
+- **Show versions.** `NewLevelChurch_claude_v5.olga` = the saved operator show (viz) + startup
+  cuelist 10 + NDI stamps/buttons; built with `tools/bk_ndi.py` and `tools/bk_startup.py`, checked
+  additions-only with `claude_work\olga_additions.py`. Earlier versions stay untouched.
