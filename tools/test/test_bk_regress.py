@@ -182,3 +182,13 @@ def test_add_go_tasks_makes_the_first_cue_start_the_other_cuelists():
     tasks = cue["containers"]["tasks"]["items"]
     assert [x["niceName"] for x in tasks] == ["Stop effect 1 thru 100", "Go cuelist 11 thru 11", "Go cuelist 22 thru 24"]
     assert [q["value"] for q in tasks[2]["parameters"]] == [22, True, 24]
+
+
+def test_parse_sacn_reads_universe_cid_and_source_name():
+    pkt = bytearray(638)
+    pkt[4:16] = b"ASC-E1.17\x00\x00\x00"
+    pkt[22:38] = bytes(range(16))
+    pkt[44:57] = b"BlinderKitten"
+    pkt[113:115] = b"\x00\x03"
+    assert r.parse_sacn(bytes(pkt)) == (3, bytes(range(16)), "BlinderKitten")
+    assert r.parse_sacn(b"Art-Net\x00" + bytes(530)) is None

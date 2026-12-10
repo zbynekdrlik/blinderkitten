@@ -1,0 +1,339 @@
+diff --git a/Source/BKEngine.cpp b/Source/BKEngine.cpp
+index 28e0bd4..099a7fb 100644
+--- a/Source/BKEngine.cpp
++++ b/Source/BKEngine.cpp
+@@ -349,6 +349,8 @@ BKEngine::~BKEngine()
+ 	//delete singletons here
+ 
+ 	isClearing = true;
++	// deleting the cuelists below sets every channel to 0: the nodes must keep the last look instead
++	DMXDevice::holdOutput = true;
+ 
+ #if ORGANICUI_USE_MCP
+ 	mcp.reset();
+@@ -470,6 +472,9 @@ void BKEngine::createNewGraphInternal()
+ 
+ void BKEngine::clearInternal()
+ {
++	// opening a show over a running one: keep the last look until the new show is loaded
++	if (isLoadingFile) DMXDevice::holdOutput = true;
++
+ 	//clear
+ 	// StateManager::getInstance()->clear();
+ 	// ChataigneSequenceManager::getInstance()->clear();
+@@ -899,6 +904,7 @@ void BKEngine::loadJSONDataInternalEngine(var data, ProgressTask* loadingTask)
+ 
+ 	Brain::getInstance()->defaultValuesNeedRefresh = true;
+ 
++	if (DMXDevice::holdOutput && startupCuelistId->intValue() <= 0) releaseDMXHold();
+ 	if (DMXDevice::holdOutput) {
+ 		int id = startupCuelistId->intValue();
+ 		MessageManager::callAsync([id]() {
+@@ -910,8 +916,9 @@ void BKEngine::loadJSONDataInternalEngine(var data, ProgressTask* loadingTask)
+ 			}
+ 			LOG("Starting startup cuelist " << id << " without fade");
+ 			c->userGo(0, 0);
+-			// a few brain loops (20 ms each) so the cue and the default values reach every channel
+-			Brain::getInstance()->dmxHoldReleaseLoops = 5;
++			// released by the brain once the output stands still: the startup cue may start other
++			// cuelists (tasks) that fade up from black
++			Brain::getInstance()->dmxHoldSince = Time::getMillisecondCounterHiRes();
+ 		});
+ 	}
+ }
+diff --git a/Source/Brain.cpp b/Source/Brain.cpp
+index 848dbb6..5c4218a 100644
+--- a/Source/Brain.cpp
++++ b/Source/Brain.cpp
+@@ -134,8 +134,15 @@ void Brain::run() {
+     while(!threadShouldExit()) {
+         double begin = Time::getMillisecondCounterHiRes();
+         brainLoop();
+-        if (dmxHoldReleaseLoops > 0 && dmxHoldReleaseLoops.fetch_sub(1) == 1) {
+-            MessageManager::callAsync([]() { ((BKEngine*)Engine::mainEngine)->releaseDMXHold(); });
++        double holdSince = dmxHoldSince;
++        if (holdSince > 0) {
++            // settled = no output value changed for 300 ms; an effect that never stands still: 8 s at most
++            double t = Time::getMillisecondCounterHiRes();
++            bool settled = t - jmax(holdSince, DMXDevice::lastOutputChange.load()) > 300;
++            if (settled || t - holdSince > 8000) {
++                dmxHoldSince = 0;
++                MessageManager::callAsync([]() { ((BKEngine*)Engine::mainEngine)->releaseDMXHold(); });
++            }
+         }
+         double end = Time::getMillisecondCounterHiRes();
+         double delta = end-begin;
+diff --git a/Source/Brain.h b/Source/Brain.h
+index 1539e56..a64e493 100644
+--- a/Source/Brain.h
++++ b/Source/Brain.h
+@@ -132,8 +132,8 @@ public:
+     void run() override;
+     void brainLoop();
+     bool skipLoop = false;
+-    // brain loops left before the held DMX output is released (startup cuelist), 0 = none pending
+-    std::atomic<int> dmxHoldReleaseLoops{ 0 };
++    // when the startup cuelist was started while the DMX output is held (ms), 0 = no release pending
++    std::atomic<double> dmxHoldSince{ 0 };
+ 
+     double TSBundles = 0;
+     CriticalSection usingLibraries;
+diff --git a/Source/Common/DMX/device/DMXDevice.cpp b/Source/Common/DMX/device/DMXDevice.cpp
+index 1448dec..7a20df8 100644
+--- a/Source/Common/DMX/device/DMXDevice.cpp
++++ b/Source/Common/DMX/device/DMXDevice.cpp
+@@ -66,6 +66,7 @@ void DMXDevice::setConnected(bool value)
+ void DMXDevice::sendDMXValue(int channel, int value) //channel 1-512
+ {
+ 	if (channel < 1 || channel > 512) return;
++	if (dmxDataOut[channel - 1] != (uint8)value) lastOutputChange = Time::getMillisecondCounterHiRes();
+ 	dmxDataOut[channel - 1] = (uint8)value;
+ 	if (!alwaysSend->boolValue()) sendDMXValues();
+ }
+@@ -79,6 +80,7 @@ void DMXDevice::sendDMXRange(int startChannel, Array<int> values)
+ 		if (channel < 1) continue;
+ 		if (channel > 512) break;
+ 
++		if (dmxDataOut[channel - 1] != (uint8)(values[i])) lastOutputChange = Time::getMillisecondCounterHiRes();
+ 		dmxDataOut[channel - 1] = (uint8)(values[i]);
+ 	}
+ 
+@@ -99,6 +101,7 @@ void DMXDevice::setDMXValuesIn(int numChannels, uint8* values)
+ }
+ 
+ std::atomic<bool> DMXDevice::holdOutput{ false };
++std::atomic<double> DMXDevice::lastOutputChange{ 0 };
+ 
+ void DMXDevice::sendDMXValues()
+ {
+diff --git a/Source/Common/DMX/device/DMXDevice.h b/Source/Common/DMX/device/DMXDevice.h
+index 36d5cd6..96bbbe5 100644
+--- a/Source/Common/DMX/device/DMXDevice.h
++++ b/Source/Common/DMX/device/DMXDevice.h
+@@ -42,6 +42,7 @@ public:
+ 	// While true no device sends a frame (the buffers still fill): BKEngine holds the output
+ 	// while a project with a startup cuelist loads, so the lights do not blink to black.
+ 	static std::atomic<bool> holdOutput;
++	static std::atomic<double> lastOutputChange; // ms (hi-res counter) of the last changed output value of any device
+ 	virtual void sendDMXValuesInternal() = 0;
+ 
+ 	void setDMXValuesIn(int numChannels, uint8* values);
+diff --git a/Source/Common/DMX/device/DMXSACNDevice.cpp b/Source/Common/DMX/device/DMXSACNDevice.cpp
+index b188c18..94ed1d1 100644
+--- a/Source/Common/DMX/device/DMXSACNDevice.cpp
++++ b/Source/Common/DMX/device/DMXSACNDevice.cpp
+@@ -103,26 +103,29 @@ void DMXSACNDevice::sendDMXValuesInternal()
+     const int universe = universeParam->intValue();
+     const int dmxLength = 512;
+ 
+-    juce::IPAddress targetIP("127.0.0.1");
++    // the socket resolves a host name (artnet-snv02.lan) as well as an IP, and keeps the result
++    juce::String target = remoteHost->stringValue().trim();
+     if (multicast->boolValue()) {
+-        targetIP = juce::IPAddress(239, 255, (universe >> 8) & 0xFF, universe & 0xFF);
+-    }
+-    else {
+-        targetIP = juce::IPAddress(remoteHost->stringValue());
++        target = juce::IPAddress(239, 255, (universe >> 8) & 0xFF, universe & 0xFF).toString();
+     }
+ 
+-    //LOG("need to send to "+targetIP.toString());
++    //LOG("need to send to "+target);
+ 
+     e131_packet_t* senderPacket = &packet;
+     int packetNumChannels = ntohs(senderPacket->dmp.prop_val_cnt) - 1;
+     senderPacket->frame.priority = priority->intValue();
++    // E1.31 source identity: without it every universe came from CID 0 and a node that gets several
++    // universes took them for one source with broken sequence numbers and dropped one
++    memcpy(senderPacket->root.cid, cid.getRawData(), sizeof(senderPacket->root.cid));
++    memset(senderPacket->frame.source_name, 0, sizeof(senderPacket->frame.source_name));
++    nodeName->stringValue().copyToUTF8((char*)senderPacket->frame.source_name, sizeof(senderPacket->frame.source_name));
+     //String ip = remoteHost->stringValue();
+ 
+     memcpy(senderPacket->dmp.prop_val + 1, dmxBuffer, 512);
+     e131_error_t e = e131_pkt_validate(senderPacket);
+     if (e != E131_ERR_NONE) LOGWARNING("Packet validation error : " << e131_strerror(e));
+ 
+-    int sent = socket->write(targetIP.toString(), remotePort->intValue(), senderPacket, sizeof(e131_packet_t));
++    int sent = socket->write(target, remotePort->intValue(), senderPacket, sizeof(e131_packet_t));
+ 
+     if (sent <= 0)
+     {
+diff --git a/Source/Definitions/Stamp/Stamp.cpp b/Source/Definitions/Stamp/Stamp.cpp
+index c7f18e3..a1fc7e2 100644
+--- a/Source/Definitions/Stamp/Stamp.cpp
++++ b/Source/Definitions/Stamp/Stamp.cpp
+@@ -46,6 +46,7 @@ Stamp::Stamp(var params) :
+ 	videoSize->setBounds(0,0,999,999);
+ 	videoSize->setDefaultPoint(1,1);
+ 	averageColour = addBoolParameter("Average colour", "If checked, every fixture of the selection takes the average colour of the whole video instead of the pixel at its layout position", false);
++	smoothing = addFloatParameter("Smoothing", "Seconds the colour takes to follow the video (exponential); higher = calmer, 0 = off", 0, 0, 10);
+ 
+ 	isStampOn = addBoolParameter("is ON", "Enable or disable this Stamp",false);
+ 	isStampOn->isControllableFeedbackOnly;
+@@ -185,6 +186,10 @@ void Stamp::start(float forcedFade) {
+ 	}
+ 	TSEndFadeOut = 0;
+ 	TSStartFadeOut = 0;
++	{
++		ScopedLock sl(smoothLock);
++		smoothState.clear();
++	}
+ 	if (!isOn) {
+ 		isOn = true;
+ 		isStampOn->setValue(true);
+@@ -336,6 +341,18 @@ float Stamp::applyToChannel(SubFixtureChannel* fc, float currentVal, double now)
+ 		}
+ 		pixelVal = jmap(pixelVal, map->inRange->x, map->inRange->y, 0.f, 1.f);
+ 		pixelVal = jlimit(0.f,1.f, pixelVal);
++		if (smoothing->floatValue() > 0) {
++			ScopedLock sl(smoothLock);
++			auto& st = smoothState[{ fc, map }];
++			if (st.second <= 0) st = { pixelVal, now };
++			else {
++				double dt = jmax(0.0, (now - st.second) / 1000.0);
++				float alpha = 1.0f - (float)std::exp(-dt / smoothing->floatValue());
++				st.first += (pixelVal - st.first) * alpha;
++				st.second = now;
++			}
++			pixelVal = st.first;
++		}
+ 		pixelVal *= fadeSize;
+ 		pixelVal = jmap(pixelVal, 0.f, 1.f, map->outRange->x, map->outRange->y);
+ 
+diff --git a/Source/Definitions/Stamp/Stamp.h b/Source/Definitions/Stamp/Stamp.h
+index bbb60a1..e1e63ea 100644
+--- a/Source/Definitions/Stamp/Stamp.h
++++ b/Source/Definitions/Stamp/Stamp.h
+@@ -10,6 +10,7 @@
+ */
+ 
+ #pragma once
++#include <map>
+ #include "JuceHeader.h"
+ #include "../Command/CommandSelectionManager.h"
+ #include "StampMapping.h"
+@@ -59,6 +60,9 @@ public:
+     // every selected subfixture takes the average colour of the whole frame (no layout needed)
+     BoolParameter* averageColour;
+     Colour averagePixel;
++    FloatParameter* smoothing; // seconds, exponential, 0 = off (owner: NDI colours flicker)
++    juce::CriticalSection smoothLock;
++    std::map<std::pair<SubFixtureChannel*, StampMapping*>, std::pair<float, double>> smoothState; // value, last ms
+     void computeAveragePixel();
+ 
+     BoolParameter* isStampOn;
+diff --git a/Source/UI/VirtualButtons/VirtualButton.cpp b/Source/UI/VirtualButtons/VirtualButton.cpp
+index 82d5334..a4f1e8e 100644
+--- a/Source/UI/VirtualButtons/VirtualButton.cpp
++++ b/Source/UI/VirtualButtons/VirtualButton.cpp
+@@ -20,6 +20,7 @@
+ #include "Definitions/Carousel/Carousel.h"
+ #include "Definitions/Tracker/Tracker.h"
+ #include "Definitions/Mapper/Mapper.h"
++#include "Definitions/Stamp/Stamp.h"
+ 
+ 
+ VirtualButton::VirtualButton(var params) :
+@@ -47,6 +48,7 @@ VirtualButton::VirtualButton(var params) :
+ 	targetType->addOption("Carousel", "carousel");
+ 	targetType->addOption("Mapper", "mapper");
+ 	targetType->addOption("Tracker", "tracker");
++	targetType->addOption("Stamp", "stamp");
+ 	targetType->addOption("Generic Actions", "actions");
+ 
+ 	targetId = addIntParameter("Target ID", "", 0, 0);
+@@ -97,6 +99,12 @@ VirtualButton::VirtualButton(var params) :
+ 	trackerAction->addOption("Stop", "stop");
+ 	trackerAction->addOption("Toggle", "toggle");
+ 
++	stampAction = addEnumParameter("Stamp Action", "");
++	stampAction->addOption("Start", "start");
++	stampAction->addOption("Stop", "stop");
++	stampAction->addOption("Toggle", "toggle");
++	stampAction->addOption("Flash", "flash");
++
+ 	addChildControllableContainer(&actionManager);
+ 	// id = addIntParameter("ID", "ID of this VirtualButton", 1, 1);
+ 	// userName = addStringParameter("Name", "Name of this VirtualButton","New VirtualButton");
+@@ -146,6 +154,7 @@ void VirtualButton::updateDisplay() {
+ 	carouselAction->hideInEditor = targType != "carousel";
+ 	mapperAction->hideInEditor = targType != "mapper";
+ 	trackerAction->hideInEditor = targType != "tracker";
++	stampAction->hideInEditor = targType != "stamp";
+ 	actionManager.hideInEditor = targType != "actions";
+ 	targetId->hideInEditor = targType == "disabled" || targType == "actions";
+ 
+@@ -277,6 +286,23 @@ void VirtualButton::pressed() {
+ 			}
+ 		}
+ 	}
++	else if (targType == "stamp") {
++		Stamp* targ = Brain::getInstance()->getStampById(targId);
++		if (targ != nullptr) {
++			String action = stampAction->getValue();
++			if (action == "start") { targ->userStart(); }
++			if (action == "stop") { targ->stop(); }
++			if (action == "toggle") {
++				if (targ->isOn) {
++					targ->stop();
++				}
++				else {
++					targ->userStart();
++				}
++			}
++			if (action == "flash") { targ->flash(true); }
++		}
++	}
+ 
+ }
+ 
+@@ -332,6 +358,10 @@ void VirtualButton::released() {
+ 			// if (action == "start") { targ->start(); }
+ 		}
+ 	}
++	else if (targType == "stamp") {
++		Stamp* targ = Brain::getInstance()->getStampById(targId);
++		if (targ != nullptr && stampAction->getValue() == "flash") { targ->flash(false); }
++	}
+ 
+ }
+ 
+@@ -400,6 +430,12 @@ String VirtualButton::getBtnText() {
+ 			text = targ->userName->getValue();
+ 		}
+ 	}
++	else if (targType == "stamp") {
++		Stamp* targ = Brain::getInstance()->getStampById(targId);
++		if (targ != nullptr) {
++			text = targ->userName->getValue();
++		}
++	}
+ 
+ 	if (text != "") {
+ 		// text = action + "\n" + text;
+@@ -481,6 +517,12 @@ void VirtualButton::updateStatus(bool forceRefresh)
+ 			newStatus = targ->isOn ? BTN_ON : BTN_OFF;
+ 		}
+ 	}
++	else if (targType == "stamp") {
++		Stamp* targ = Brain::getInstance()->getStampById(targId);
++		if (targ != nullptr) {
++			newStatus = targ->isOn ? BTN_ON : BTN_OFF;
++		}
++	}
+ 	feedback(getBtnText());
+ 	if (currentStatus != newStatus || forceRefresh) {
+ 		feedback(newStatus);
+diff --git a/Source/UI/VirtualButtons/VirtualButton.h b/Source/UI/VirtualButtons/VirtualButton.h
+index 247c666..0b826ba 100644
+--- a/Source/UI/VirtualButtons/VirtualButton.h
++++ b/Source/UI/VirtualButtons/VirtualButton.h
+@@ -39,6 +39,7 @@ public:
+     EnumParameter* carouselAction;
+     EnumParameter* mapperAction;
+     EnumParameter* trackerAction;
++    EnumParameter* stampAction;
+     FloatParameter* cueId;
+ 
+     ActionManager actionManager;

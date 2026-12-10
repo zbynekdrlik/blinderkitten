@@ -13,6 +13,7 @@ unpatched build and once with ours, then compare the two recordings.
     bk_regress.py quit <BlinderKitten.exe> <show.olga> [screenshot label]
     bk_regress.py go-tasks <in.olga> <out.olga> <cuelist> <first-last> [<first-last> ...]
     bk_regress.py restart <BlinderKitten.exe> <show.olga>
+    bk_regress.py features <BlinderKitten.exe> <show.olga>
 
 Scenario (from the show itself): every cuelist: go, wait until the fade has ended (no DMX
 change for 0.5 s), record 1.5 s, off; then cuelist 10 on for the rest: every effect and carousel
@@ -40,6 +41,9 @@ the last frame BK sent, so (start) the very first frame BK sends must already be
 and (quit) no frame sent after the close request may be darker than the look before it. go-tasks
 makes the show for it: the first cue of <cuelist> also starts other cuelists, like the live show,
 where the colour cuelist faded up from black after the start.
+
+features checks bk-patch/0004 over MCP: a virtual button with the target type Stamp switches a stamp
+on and off (#20), and two sACN outputs to a host name arrive as two different E1.31 sources (#27).
 """
 import json
 import os
@@ -52,6 +56,7 @@ import time
 
 OSC_ADDR = ("127.0.0.1", 42000)
 PORTS = range(16454, 16466)
+SACN_PORT = 15568  # a free port for the sACN check, not the real 5568
 REC = 1.5  # record window of a step whose output stands still (a cuelist)
 MARGIN = 0.3  # added to every fade in and effect cycle
 REC_MAX = 15.0  # longest record window, for very slow effects
@@ -181,6 +186,14 @@ def compare(base, patched, tol=4):
                 if bad:
                     diffs.append(f"{name} {key} {which}: {len(bad)} channels differ, first {bad[:5]}")
     return diffs
+
+
+def parse_sacn(pkt):
+    """-> (universe, cid, source name) of an E1.31 data packet, else None."""
+    if len(pkt) < 126 or pkt[4:16] != b"ASC-E1.17\x00\x00\x00":
+        return None
+    return (struct.unpack(">H", pkt[113:115])[0], bytes(pkt[22:38]),
+            pkt[44:108].split(b"\x00")[0].decode("utf-8"))
 
 
 def darker(reference, frames, tol=10):
@@ -512,6 +525,83 @@ def mcp_check(exe, show):
         proc.wait()
 
 
+def children(client, handle):
+    return {i["name"]: i for i in client.call("organic_browse", {"scope": handle, "limit": 200})["items"]}
+
+
+def set_param(client, handle, name, value):
+    q = children(client, handle)[name]
+    client.call("organic_set_value", {"handle": q["handle"], "revision": q["revision"], "value": value})
+
+
+def create(client, manager, type_name, name):
+    m = client.call("organic_inspect", {"handle": manager})
+    return client.call("organic_create", {"handle": manager, "revision": m["revision"], "type": type_name,
+                                          "name": name})["handle"]
+
+
+def features_check(exe, show):
+    sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
+    import bk_mcp
+    socks = open_sockets()
+    sacn = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    sacn.bind(("127.0.0.1", SACN_PORT))
+    sacn.settimeout(0.5)
+    osc = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    proc = launch(exe, show)
+    try:
+        wait_for_output(socks, proc)
+        collect(socks, 5.0)
+        with open(bk_mcp.default_token_file(), encoding="utf-8") as f:
+            client = bk_mcp.Client(f.read().strip()).connect()
+
+        stamp = create(client, find(client, "Stamp", address="/stamp")["handle"], "", "CI stamp")
+        set_param(client, stamp, "ID", 900)
+        if children(client, stamp)["Smoothing"]["value"] != 0:
+            raise SystemExit("Smoothing must be off by default")
+        button = create(client, find(client, "VirtualButton", address="/virtualButton")["handle"], "", "CI button")
+        for name, value in (("Page number", 9), ("Col number", 1), ("Row number", 1), ("Target type", "Stamp"),
+                            ("Target ID", 900), ("Stamp Action", "Toggle")):
+            set_param(client, button, name, value)
+        for want in (True, False):
+            osc.sendto(osc_message("/virtbutton/9/1/1", 1.0), OSC_ADDR)
+            osc.sendto(osc_message("/virtbutton/9/1/1", 0.0), OSC_ADDR)
+            time.sleep(1.0)
+            got = children(client, stamp)["is ON"]["value"]
+            print(f"stamp button pressed: is ON {got}", flush=True)
+            if got is not want:
+                raise SystemExit(f"stamp is ON {got} after the button press, expected {want}")
+
+        interfaces = find(client, "Interfaces", address="/interfaces")["handle"]
+        for universe in (3, 4):
+            itf = create(client, interfaces, "DMX", f"CI sACN {universe}")
+            set_param(client, itf, "DMX Type", "sACN")
+            time.sleep(0.5)
+            device = children(client, itf)["sACN"]["handle"]
+            for name, value in (("Multicast", False), ("Remote Port", SACN_PORT), ("Universe", universe),
+                                ("Remote Host", "localhost")):
+                set_param(client, device, name, value)
+        sources, end = {}, time.time() + 5
+        while time.time() < end:
+            try:
+                got = parse_sacn(sacn.recv(1024))
+            except TimeoutError:
+                continue
+            if got:
+                sources[got[0]] = got[1:]
+        print("sACN sources:", {u: (cid.hex(), name) for u, (cid, name) in sources.items()}, flush=True)
+        cids = {sources[u][0] for u in (3, 4) if u in sources}
+        if len(cids) != 2 or bytes(16) in cids:
+            raise SystemExit("universes 3 and 4 must arrive at the host name, each with its own CID")
+        return 0
+    except BaseException:
+        bk_state(proc, "features")
+        raise
+    finally:
+        proc.kill()
+        proc.wait()
+
+
 def main(argv):
     cmd = argv[0] if argv else ""
     if cmd == "settings":
@@ -545,6 +635,8 @@ def main(argv):
         with open(argv[2], "w", encoding="utf-8") as f:
             json.dump(d, f)
         return 0
+    if cmd == "features":
+        return features_check(argv[1], argv[2])
     if cmd == "restart":
         return restart_check(argv[1], argv[2])
     if cmd == "quit":
