@@ -250,6 +250,25 @@ jobs:
           python tools/test/bk_regress.py settings "$APPDATA/BlinderKitten/BlinderKitten.settings" --mcp
           python tools/test/bk_regress.py mcp run/patched/BlinderKitten.exe run/show.olga
 
+      # File > Quit on songs-snv crashed 0xc0000005 (official and patched build) inside the OrganicUI
+      # crash handler (CrashHandler.cpp:74, Engine::mainEngine already gone), so an earlier
+      # shutdown fault is hidden behind it. Patched first: the PDB below matches its dump.
+      - name: Patched BK quits with exit code 0
+        if: ${{ !cancelled() && steps.shows.outcome == 'success' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          python tools/test/bk_regress.py settings "$APPDATA/BlinderKitten/BlinderKitten.settings" --mcp
+          python tools/test/bk_regress.py quit run/patched/BlinderKitten.exe run/show.olga quit-patched
+
+      - name: Baseline BK quits with exit code 0
+        if: ${{ !cancelled() && steps.shows.outcome == 'success' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          python tools/test/bk_regress.py settings "$APPDATA/BlinderKitten/BlinderKitten.settings"
+          python tools/test/bk_regress.py quit run/baseline/BlinderKitten.exe run/show.olga quit-baseline
+
       - name: Screenshot (on failure)
         if: failure()
         shell: pwsh
@@ -276,7 +295,7 @@ jobs:
           if (-not (Test-Path $cdb)) { "no cdb at $cdb" }
           foreach ($d in Get-ChildItem run\dumps -Filter *.dmp -ErrorAction SilentlyContinue) {
             "==== $($d.Name)"
-            & $cdb -z $d.FullName -y "$env:GITHUB_WORKSPACE\run\pdb;srv*C:\symcache*https://msdl.microsoft.com/download/symbols" -i run\patched -c ".ecxr; kb 40; !analyze -v; q" | Select-Object -Last 150
+            & $cdb -z $d.FullName -y "$env:GITHUB_WORKSPACE\run\pdb;srv*C:\symcache*https://msdl.microsoft.com/download/symbols" -i run\patched -c ".ecxr; kn 80; !analyze -v; ~*kn 40; q" | Select-Object -Last 600
           }
 
       - uses: actions/upload-artifact@v4

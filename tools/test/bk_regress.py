@@ -10,6 +10,7 @@ unpatched build and once with ours, then compare the two recordings.
     bk_regress.py startup <BlinderKitten.exe> <show.olga> <seconds> [screenshot label]
     bk_regress.py mcp <BlinderKitten.exe> <show.olga>
     bk_regress.py mcp-starts <BlinderKitten.exe> <show.olga> <times>
+    bk_regress.py quit <BlinderKitten.exe> <show.olga> [screenshot label]
 
 Scenario (from the show itself): every cuelist: go, wait until the fade has ended (no DMX
 change for 0.5 s), record 1.5 s, off; then cuelist 10 on for the rest: every effect and carousel
@@ -28,6 +29,9 @@ the first lit frame (the #19 check; see startup_frames.py).
 
 mcp starts the patched BK with MCP enabled and, through tools/bk_mcp.py, lists the tools, finds
 the effect manager, creates an effect, checks it is there, removes it again. Exit 1 on any failure.
+
+quit opens the show, closes BK like its window close button and exits 1 unless BK ends with
+exit code 0 within 60 s (File > Quit crashed 0xc0000005 on songs-snv).
 """
 import json
 import os
@@ -331,6 +335,37 @@ def startup(exe, show, seconds, label):
     return 1 if r["blink"] else 0
 
 
+def close_gently(proc):
+    """Ask BK to close like its window close button: WM_CLOSE (taskkill without /F) on Windows."""
+    if os.name == "nt":
+        subprocess.run(["taskkill", "/PID", str(proc.pid)], check=True)
+    else:
+        proc.terminate()
+
+
+def quit_check(exe, show, label, timeout=60):
+    """Open the show, close BK the normal way; 0 = BK exited with code 0 within timeout s.
+    The operator's File > Quit crashed 0xc0000005 in both the official and the patched build."""
+    socks = open_sockets()
+    proc = launch(exe, show)
+    try:
+        wait_for_output(socks, proc)
+        collect(socks, 5.0)  # let the show finish loading
+        close_gently(proc)
+        try:
+            proc.wait(timeout)
+        except subprocess.TimeoutExpired:
+            bk_state(proc, label)
+            print(f"BK still running {timeout} s after the close request")
+            return 1
+    finally:
+        if proc.poll() is None:
+            proc.kill()
+            proc.wait()
+    print(f"BK exited with code {proc.returncode:#x} after the close request", flush=True)
+    return 0 if proc.returncode == 0 else 1
+
+
 def find(client, query, scope=None, address=None):
     args = {"query": query, "limit": 200}
     if scope:
@@ -435,6 +470,8 @@ def main(argv):
         return mcp_starts(argv[1], argv[2], int(argv[3]))
     if cmd == "mcp":
         return mcp_check(argv[1], argv[2])
+    if cmd == "quit":
+        return quit_check(argv[1], argv[2], argv[3] if len(argv) > 3 else "quit")
     print(__doc__)
     return 2
 
