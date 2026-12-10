@@ -52,5 +52,7 @@ MCP reply alone.
   ports each, firmware V1.9). Web UI only for a while after power-up, then closed: it is a JSON
   API — GET /json/artnet.txt|params.txt|network.txt, POST /json {"params.txt":{"refresh rate":44}}
   (post a whole section: an empty object resets it), POST /json/action {"reboot":1}. .222: DMX
-  refresh 44 (was 40), failsafe hold, ports A/B uni 0, C uni 2, D uni 3. Identify nodes with
+  refresh 44 (was 40), failsafe hold, protocol sACN since 2026-12-10 (#27): ports A/B sACN 1, C 3,
+  D 4; BK HLAVNE SVETLA / LED BAR 1-4 / LED BAR 5-8 send sACN unicast to 10.77.9.222:5568 univ 1/3/4.
+  Rollback: claude_work\node_222_artnet_backup.json + ...before-sacn.olga. Identify nodes with
   an ArtPoll from dev1 (10.77.9.195, same /23) so replies do not land in Resolume on songs-snv.
