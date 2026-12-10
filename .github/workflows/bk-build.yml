@@ -163,13 +163,6 @@ jobs:
           Set-Service WerSvc -StartupType Manual
           Start-Service WerSvc
           Get-Service WerSvc | Format-Table Name, Status, StartType
-          # WER kept nothing of the 0xC0000409 start crash (runs 48444836149, 48452996108), so
-          # bk_regress.py starts BK under cdb, which prints the stack and dumps on a crash.
-          $cdb = "${env:ProgramFiles(x86)}\Windows Kits\10\Debuggers\x64\cdb.exe"
-          if (-not (Test-Path $cdb)) { throw "no cdb at $cdb" }
-          "BK_CDB=$cdb" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
-          "BK_CDB_DUMPS=$env:GITHUB_WORKSPACE\run\dumps" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
-          "BK_CDB_SYMBOLS=$env:GITHUB_WORKSPACE\run\pdb;srv*C:\symcache*https://msdl.microsoft.com/download/symbols" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
 
       - name: Runtime DLLs of the official install, next to both exes
         shell: bash

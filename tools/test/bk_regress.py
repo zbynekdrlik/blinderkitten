@@ -222,27 +222,17 @@ def collect(socks, seconds):
     return frames
 
 
-def launch_command(exe, show):
-    """BK's command line. With BK_CDB set (CI), BK runs under cdb: the start crash 0xC0000409
-    leaves no WER dump or event (runs 48444836149, 48452996108, both builds), so the debugger
-    prints the stack and writes a full dump into BK_CDB_DUMPS instead."""
-    cdb = os.environ.get("BK_CDB")
-    if not cdb:
-        return [exe, show]
-    dump = os.path.join(os.environ["BK_CDB_DUMPS"], f"bk-{int(time.time() * 1000)}.dmp").replace("\\", "/")
-    report = f'.echo BK CRASH; .ecxr; kb 60; ~*kb 30; .dump /ma {dump}; q'
-    script = (f'sxe -c "{report}" -c2 "{report}" c0000409; '
-              f'sxd -c2 "{report}" av; g')
-    script_file = dump[:-4] + ".cdb"
-    with open(script_file, "w", encoding="ascii") as f:
-        f.write(script + "\n")
-    return [cdb, "-lines", "-y", os.environ.get("BK_CDB_SYMBOLS", ""), "-cf", script_file, os.path.abspath(exe), show]
+# BK must not inherit the runner's error mode: with SEM_NOGPFAULTERRORBOX inherited, the start
+# crash 0xC0000409 left no WER dump and no WER event (runs 48444836149, 48452996108). Under cdb
+# BK stalled instead (run 48457232868), so the crash is caught by WER LocalDumps, not a debugger.
+CREATE_DEFAULT_ERROR_MODE = 0x04000000
 
 
 def launch(exe, show):
-    cmd = launch_command(exe, os.path.abspath(show))
-    print("launch " + " ".join(cmd), flush=True)
-    return subprocess.Popen(cmd, cwd=os.path.dirname(os.path.abspath(exe)), stdin=subprocess.DEVNULL)
+    print(f"launch {exe} {show}", flush=True)
+    flags = CREATE_DEFAULT_ERROR_MODE if os.name == "nt" else 0
+    return subprocess.Popen([exe, os.path.abspath(show)], cwd=os.path.dirname(os.path.abspath(exe)),
+                            stdin=subprocess.DEVNULL, creationflags=flags)
 
 
 def wait_for_output(socks, proc, timeout=180):
