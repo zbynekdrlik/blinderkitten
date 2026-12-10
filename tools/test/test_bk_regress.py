@@ -155,3 +155,14 @@ def test_launch_gives_bk_the_default_error_mode_so_wer_keeps_a_crash_dump(monkey
     cmd, kw = calls[0]
     assert cmd == ["run/patched/BlinderKitten.exe", os.path.abspath("run/show.olga")]
     assert kw["creationflags"] & 0x04000000
+
+
+def test_close_gently_asks_the_window_to_close_and_never_forces(monkeypatch):
+    calls = []
+    monkeypatch.setattr(r.os, "name", "nt")
+    monkeypatch.setattr(r.subprocess, "run", lambda cmd, **kw: calls.append(cmd))
+
+    class P:
+        pid = 4242
+    r.close_gently(P())
+    assert calls == [["taskkill", "/PID", "4242"]]

@@ -1,0 +1,80 @@
+diff --git a/app/CrashHandler.cpp b/app/CrashHandler.cpp
+index 18f9086..7c5c53e 100644
+--- a/app/CrashHandler.cpp
++++ b/app/CrashHandler.cpp
+@@ -68,6 +68,10 @@ void CrashDumpUploader::handleCrash(void* e)
+ void CrashDumpUploader::handleCrash(int e)
+ #endif
+ {
++	// During quit the engine is already deleted: nothing to recover, and reading it here
++	// turned the real fault into a second one inside this handler (quit crash 0xc0000005).
++	if (Engine::mainEngine == nullptr) return;
++
+ 	//create recovered file 
+ 	File f = Engine::mainEngine->getFile();
+ 
+diff --git a/controllable/parameter/Parameter.cpp b/controllable/parameter/Parameter.cpp
+index 45f3e3a..d8ecff7 100644
+--- a/controllable/parameter/Parameter.cpp
++++ b/controllable/parameter/Parameter.cpp
+@@ -122,19 +122,20 @@ void Parameter::setControlExpression(const String& e)
+ 
+ void Parameter::setReferenceParameter(Parameter* tp)
+ {
+-	if (tp == referenceParameter) return;
++	Parameter* current = referenceParameter.get(); // null once the referenced parameter is deleted
++	if (tp == current) return;
+ 
+-	if (referenceParameter != nullptr && !referenceParameter->isBeingDestroyed)
++	if (current != nullptr && !current->isBeingDestroyed)
+ 	{
+-		referenceParameter->removeParameterListener(this);
++		current->removeParameterListener(this);
+ 	}
+ 
+ 	referenceParameter = tp;
+ 
+-	if (referenceParameter != nullptr)
++	if (tp != nullptr)
+ 	{
+-		parameterValueChanged(referenceParameter);
+-		referenceParameter->addParameterListener(this);
++		parameterValueChanged(tp);
++		tp->addParameterListener(this);
+ 	}
+ }
+ 
+@@ -741,7 +742,7 @@ void Parameter::parameterValueChangedWithValue(Parameter* p, const var& value)
+ {
+ 	// References must forward each captured value even when several source
+ 	// changes have queued before their message-thread callbacks can run.
+-	if (p == referenceParameter) setValue(value);
++	if (p == referenceParameter.get()) setValue(value);
+ 	else parameterValueChanged(p);
+ }
+ 
+@@ -751,9 +752,9 @@ void Parameter::parameterValueChanged(Parameter* p)
+ 	{
+ 		setReferenceParameter(dynamic_cast<Parameter*>(referenceTarget->target.get()));
+ 	}
+-	else if (p == referenceParameter)
++	else if (p != nullptr && p == referenceParameter.get())
+ 	{
+-		setValue(referenceParameter->getValue());
++		setValue(p->getValue());
+ 	}
+ }
+ 
+diff --git a/controllable/parameter/Parameter.h b/controllable/parameter/Parameter.h
+index e646c83..2cea22e 100644
+--- a/controllable/parameter/Parameter.h
++++ b/controllable/parameter/Parameter.h
+@@ -74,7 +74,7 @@ public:
+ 
+ 	//Reference
+ 	std::unique_ptr<TargetParameter> referenceTarget;
+-	Parameter* referenceParameter;
++	juce::WeakReference<Parameter> referenceParameter; // weak: the referenced parameter can be deleted first (quit crash 0xc0000005)
+ 
+ 	//Automation
+ 	std::unique_ptr<ParameterAutomation> automation;
