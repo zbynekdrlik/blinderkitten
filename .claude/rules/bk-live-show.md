@@ -53,9 +53,14 @@ MCP reply alone.
   ports each, firmware V1.9). Web UI only for a while after power-up, then closed: it is a JSON
   API — GET /json/artnet.txt|params.txt|network.txt, POST /json {"params.txt":{"refresh rate":44}}
   (post a whole section: an empty object resets it), POST /json/action {"reboot":1}. .222: DMX
-  refresh 40 (44 stopped the fixtures responding, 2026-12-10: keep 40), failsafe hold, Art-Net ports A0 B0 C2 D3; BK HLAVNE SVETLA / LED BAR 1-4 /
+  refresh 40 (44 stopped the fixtures responding, 2026-12-10: keep 40), failsafe hold, Art-Net, one universe per port on both nodes (A0 B1 C2 D3); BK HLAVNE SVETLA / LED BAR 1-4 /
   LED BAR 5-8 send Art-Net to 10.77.9.46 univ 0/2/3. DO NOT use BK sACN for several universes to one
   node until the CID patch is live: stock BK never writes its CID into the sACN packet (all streams
   CID 0), the node treated them as one source and dropped universe 3 (only one LED bar lit, #27).
   Check a node's ports with an ArtPoll: GoodOutput 0x80 = port receiving data. Identify nodes with
   an ArtPoll from dev1 (10.77.9.195, same /23) so replies do not land in Resolume on songs-snv.
+- Copy a universe to another node port in BK, not in the node (owner). A pass-through cannot be added
+  over MCP: duplicate an interface that already has one (GOVEE), change universe, host and target, and
+  chain it. Now: HLAVNE SVETLA -> viz1 and "snv02 uni 1" (.46 univ 1) -> "artnet 221 uni 1" (.45 univ 2).
+  Compare the universes on the wire (claude_work\artnet_compare.py) BEFORE switching the node port.
+- A second launch of BlinderKitten.exe does not start a second BK: the running one reloads the show.
