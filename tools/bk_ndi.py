@@ -18,7 +18,7 @@ usage: bk_ndi.py in.olga out.olga [NDI source name]
 import json
 import sys
 
-NDI_SOURCE = "SONGS-SNV (BG)"  # Resolume Arena on songs-snv, Advanced Output screen "BG"
+NDI_SOURCE = "SONGS-SNV (Arena - BG)"  # Resolume Arena on songs-snv publishes Advanced Output screen "BG" as "<HOST> (Arena - BG)"
 LAYOUT_ID = 2
 BARS = (80, 84)  # LED BAR group, 18 pixels each
 PARS = (64, 71)  # PARKY vzadu + PARKY hore, the 8 PARs
