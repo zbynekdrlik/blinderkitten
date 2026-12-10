@@ -20,10 +20,16 @@ MCP reply alone.
 - Cuelists: 10 DEFAULT (startup, its cue task goes Farby), 11 Farby (cue 1 "DEFAULT svetlo modra"),
   24 LED BAR (LED bar background level, fader c3 = HTP), 42 Beam strobe, 62 PAR strobe,
   74 LED bar strobe (cue "LED BAR strobe", fixture 80-84 strobe 1.0).
-- Strobe: bottom row r8 c1/c2/c3 toggle 42/62/74; fader c5 "strobe" = Generic Actions
-  "LTP Level" of 42, 62, 74 (speed). LTP 0 = no strobe; the DMX is not linear (bars: 0.25 -> 148,
-  0.5 -> 187, 0.75 -> 222) ON PURPOSE: the owner's output curves give every fixture type the same
-  strobe speed at the same fader position. Never "fix" those curves.
+- Strobe = SOFTWARE strobe effects (owner wants the speed to change smoothly while the fader
+  moves; the fixtures' hardware strobe restarts on every DMX change and stays dark while moving):
+  222 Strobe beamy (group 6, intensity), 223 Strobe parky (group 7, intensity), 221 Strobe bary
+  (group 13, `/control/channelTypes/masterDimmer` — the 120ch bars have no intensity channel).
+  Relative mode, square curve (keys 0 -> 1 Hold, 0.5 -> 0 Hold, curve origin 1 = on unchanged /
+  off -1), elements spread 0, layer 10 (layer 1 was overridden by the cuelists), Auto Start off.
+  Bottom row r8 c1/c2/c3 = Effect Toggle 222/223/221; fader c5 "strobe" = Generic Actions
+  "Effect Speed" of the three, Max Speed 600 (= 10 flashes/s). The hardware-strobe cuelists
+  42/62/74 stay in the show unused; their LTP output curves are the owner's (equal speed per
+  fixture) — never "fix" them.
 - "Sila led" (fader c4) = multiplicator `ledBary` (0..0.2); the LED effects' `/size` follows it by
   reference. LED bars 80-84 use fixture type `/ledWallWash18x18WRGBWAUV_120ch` (ch1 master dimmer,
   ch2 strobe, ch3.. 18 px x R,G,B,W,A,UV). A second type "... - 108ch" exists: do not read that one.
