@@ -13,6 +13,7 @@ unpatched build and once with ours, then compare the two recordings.
     bk_regress.py quit <BlinderKitten.exe> <show.olga> [screenshot label]
     bk_regress.py go-tasks <in.olga> <out.olga> <cuelist> <first-last> [<first-last> ...]
     bk_regress.py restart <BlinderKitten.exe> <show.olga>
+    bk_regress.py reload <BlinderKitten.exe> <show.olga>
     bk_regress.py features <BlinderKitten.exe> <show.olga>
     bk_regress.py thru <BlinderKitten.exe> <show.olga> <out.olga>
 
@@ -42,6 +43,10 @@ the last frame BK sent, so (start) the very first frame BK sends must already be
 and (quit) no frame sent after the close request may be darker than the look before it. go-tasks
 makes the show for it: the first cue of <cuelist> also starts other cuelists, like the live show,
 where the colour cuelist faded up from black after the start.
+
+reload opens the show again over the running one (a second BlinderKitten.exe hands its file to the
+running BK), also while the output is still held: no frame may be darker and the output must come
+back. Then it opens a damaged show and adds an output: BK must send again, not stay held.
 
 features checks bk-patch/0004 over MCP: a virtual button with the target type Stamp switches a stamp
 on and off (#20), and two sACN outputs to a host name arrive as two different E1.31 sources (#27).
@@ -458,7 +463,64 @@ def restart_check(exe, show, settle=12.0):
           f"{len(closing)} frames after the close request, exit code {proc.returncode:#x}")
     for name, bad in (("START: darker than the settled look", up), ("CLOSE: darker than before", down)):
         print(f"{name}: {len(bad)} channels {dict(list(bad.items())[:8])}", flush=True)
-    return 1 if up or down else 0
+    return 1 if up or down or proc.returncode else 0
+
+
+def reload_check(exe, show, settle=12.0):
+    """0 = opening a show over a running one shows no blackout and never leaves the output held."""
+    sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
+    import bk_mcp
+
+    def connect():
+        with open(bk_mcp.default_token_file(), encoding="utf-8") as f:
+            return bk_mcp.Client(f.read().strip()).connect()
+
+    socks = open_sockets()
+    proc = launch(exe, show)
+    try:
+        wait_for_output(socks, proc)
+        look = {p: dmx for p, _, dmx in collect(socks, settle)}
+        if not any(v for dmx in look.values() for v in dmx):
+            raise SystemExit("the settled look is all dark: nothing to check")
+        connect().call("bk_save", {"path": os.path.abspath(show)})
+        frames = []
+        for gap in (0.5, 1.0, 2.0, 4.0, settle):
+            launch(exe, show).wait(60)  # exits by itself: the running BK opens the file
+            frames += collect(socks, gap)
+        bad = darker(look, frames)
+        back = {p for p, _, _ in collect(socks, 2.0)}
+        print(f"RELOAD: {len(frames)} frames, darker than before: {len(bad)} channels "
+              f"{dict(list(bad.items())[:8])}, ports sending again {len(back)} of {len(look)}", flush=True)
+        if bad or back != set(look):
+            raise SystemExit("opening a show over the running one must keep the look and send again")
+
+        damaged = os.path.abspath(show) + ".damaged.olga"
+        with open(damaged, "w", encoding="utf-8") as f:
+            json.dump({"metaData": None}, f)
+        launch(exe, damaged).wait(60)
+        collect(socks, 5.0)
+        client = connect()
+        interfaces = find(client, "Interfaces", address="/interfaces")["handle"]
+        left = list(children(client, interfaces))
+        if "HLAVNE SVETLA" in left:
+            raise SystemExit(f"the damaged show was not opened, still there: {left}")
+        itf = create(client, interfaces, "DMX", "CI after a damaged show")
+        set_param(client, itf, "DMX Type", "Art-Net")
+        time.sleep(0.5)
+        output = children(client, children(client, itf)["ArtNet"]["handle"])["Output"]["handle"]
+        set_param(client, output, "Remote Port", PORTS[0])
+        collect(socks, 1.0)
+        sent = len(collect(socks, 3.0))
+        print(f"DAMAGED SHOW: {sent} frames in 3 s from an output added after it", flush=True)
+        if not sent:
+            raise SystemExit("the DMX output stays held after a show that could not be loaded")
+        return 0
+    except BaseException:
+        bk_state(proc, "reload")
+        raise
+    finally:
+        proc.kill()
+        proc.wait()
 
 
 def find(client, query, scope=None, address=None):
@@ -607,6 +669,8 @@ def features_check(exe, show):
         cids = {sources[u][0] for u in (3, 4) if u in sources}
         if len(cids) != 2 or bytes(16) in cids:
             raise SystemExit("universes 3 and 4 must arrive at the host name, each with its own CID")
+        if {name for _, name in sources.values()} != {"BlinderKitten"}:
+            raise SystemExit("the sACN source name must be the Node Name")
         return 0
     except BaseException:
         bk_state(proc, "features")
@@ -711,6 +775,8 @@ def main(argv):
         return features_check(argv[1], argv[2])
     if cmd == "restart":
         return restart_check(argv[1], argv[2])
+    if cmd == "reload":
+        return reload_check(argv[1], argv[2])
     if cmd == "quit":
         return quit_check(argv[1], argv[2], argv[3] if len(argv) > 3 else "quit")
     print(__doc__)

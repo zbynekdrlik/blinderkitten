@@ -285,6 +285,14 @@ jobs:
           python tools/test/bk_regress.py settings "$APPDATA/BlinderKitten/BlinderKitten.settings" --mcp
           python tools/test/bk_regress.py restart run/patched/BlinderKitten.exe run/show_restart.olga
 
+      - name: Opening a show over a running one keeps the lights, a damaged one does not freeze them (#19)
+        if: ${{ !cancelled() && steps.shows.outcome == 'success' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          python tools/test/bk_regress.py settings "$APPDATA/BlinderKitten/BlinderKitten.settings" --mcp
+          python tools/test/bk_regress.py reload run/patched/BlinderKitten.exe run/show_restart.olga
+
       - name: Stamp button and sACN sources (#20, #27)
         if: ${{ !cancelled() && steps.shows.outcome == 'success' }}
         shell: bash
