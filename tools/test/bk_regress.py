@@ -236,7 +236,7 @@ def launch_command(exe, show):
     script_file = dump[:-4] + ".cdb"
     with open(script_file, "w", encoding="ascii") as f:
         f.write(script + "\n")
-    return [cdb, "-lines", "-y", os.environ.get("BK_CDB_SYMBOLS", ""), "-cf", script_file, exe, show]
+    return [cdb, "-lines", "-y", os.environ.get("BK_CDB_SYMBOLS", ""), "-cf", script_file, os.path.abspath(exe), show]
 
 
 def launch(exe, show):

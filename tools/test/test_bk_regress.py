@@ -157,7 +157,7 @@ def test_launch_command_under_cdb_dumps_and_prints_the_stack_on_a_crash(monkeypa
     monkeypatch.setenv("BK_CDB_SYMBOLS", "C:/pdb")
     monkeypatch.setenv("BK_CDB_DUMPS", str(tmp_path))
     cmd = r.launch_command("BlinderKitten.exe", "/abs/show.olga")
-    assert cmd[0] == "C:/cdb.exe" and cmd[-2:] == ["BlinderKitten.exe", "/abs/show.olga"]
+    assert cmd[0] == "C:/cdb.exe" and cmd[-2:] == [os.path.abspath("BlinderKitten.exe"), "/abs/show.olga"]
     assert cmd[cmd.index("-y") + 1] == "C:/pdb"
     with open(cmd[cmd.index("-cf") + 1], encoding="ascii") as f:
         script = f.read()
@@ -166,3 +166,12 @@ def test_launch_command_under_cdb_dumps_and_prints_the_stack_on_a_crash(monkeypa
     assert "kb" in script and ".dump /ma" in script and str(tmp_path) in script
     # never stops at a prompt: the script ends by letting BK run
     assert script.rstrip().endswith("g")
+
+
+def test_launch_command_gives_cdb_an_absolute_exe_path(monkeypatch, tmp_path):
+    # cdb runs in BK's folder and resolved "run/baseline/BlinderKitten.exe" from there:
+    # Win32 error 2 on every launch of run 48456143005
+    monkeypatch.setenv("BK_CDB", "C:/cdb.exe")
+    monkeypatch.setenv("BK_CDB_DUMPS", str(tmp_path))
+    cmd = r.launch_command("run/baseline/BlinderKitten.exe", "/abs/show.olga")
+    assert cmd[-2] == os.path.abspath("run/baseline/BlinderKitten.exe")
