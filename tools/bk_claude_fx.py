@@ -118,7 +118,9 @@ def row(group, params, curve="Preset", preset=SIN, direction="Forward", origin=0
 def effect(fx_id, name, speed, rows):
     for i, r in enumerate(rows):
         r["niceName"] = "EffectRow" if i == 0 else f"EffectRow {i}"
-    master = [led_link()] if fx_id in LED_FX else []
+    # size follows the "Sila led" master; Auto Start / Stop off, or moving the fader up from 0
+    # starts every LED effect at once (owner, songs-snv 2026-12-10)
+    master = [led_link(), p("/autoStart_Stop", False)] if fx_id in LED_FX else []
     return {"parameters": [p("/id", fx_id), p("/name", name), p("/layer", LAYER), *master,
                            p("/speed", float(speed)), p("/fadeIn", 1.0), p("/fadeOut", 1.0),
                            p("/beatByCycles", float(BEATS[fx_id]))],
