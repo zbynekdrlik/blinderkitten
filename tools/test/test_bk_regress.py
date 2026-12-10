@@ -192,3 +192,11 @@ def test_parse_sacn_reads_universe_cid_and_source_name():
     pkt[113:115] = b"\x00\x03"
     assert r.parse_sacn(bytes(pkt)) == (3, bytes(range(16)), "BlinderKitten")
     assert r.parse_sacn(b"Art-Net\x00" + bytes(530)) is None
+
+
+def test_a_cuelist_that_never_stands_still_is_recorded_long():
+    # cuelist 43 "paparazzi" lights one random beam at a time: in 1.5 s a beam was never picked
+    # (runs 48571035502 and 48590314537, channel 351 max 0 vs 255)
+    assert r.record_seconds(None, r.REC, r.STABLE_MAX + 0.1) == r.REC_MAX
+    assert r.record_seconds(None, r.REC, 0.6) == r.REC
+    assert r.record_seconds(1.3, 4.0, 1.3) == 4.0
