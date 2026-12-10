@@ -144,3 +144,25 @@ def test_settings_xml_round_trips_global_settings():
     assert c["mcp"]["parameters"][0]["value"] is True
     assert {"value": False, "controlAddress": "/askToRestoreOnStartup"} in c["saveAndLoad"]["parameters"]
     assert "mcp" not in json.loads(next(v.get("val") for v in ET.fromstring(r.settings_xml()) if v.get("name") == "globalSettings"))["containers"]
+
+
+def test_launch_command_runs_bk_plainly_without_a_debugger(monkeypatch):
+    monkeypatch.delenv("BK_CDB", raising=False)
+    cmd = r.launch_command("run/patched/BlinderKitten.exe", "/abs/show.olga")
+    assert cmd == ["run/patched/BlinderKitten.exe", "/abs/show.olga"]
+
+
+def test_launch_command_under_cdb_dumps_and_prints_the_stack_on_a_crash(monkeypatch, tmp_path):
+    monkeypatch.setenv("BK_CDB", "C:/cdb.exe")
+    monkeypatch.setenv("BK_CDB_SYMBOLS", "C:/pdb")
+    monkeypatch.setenv("BK_CDB_DUMPS", str(tmp_path))
+    cmd = r.launch_command("BlinderKitten.exe", "/abs/show.olga")
+    assert cmd[0] == "C:/cdb.exe" and cmd[-2:] == ["BlinderKitten.exe", "/abs/show.olga"]
+    assert cmd[cmd.index("-y") + 1] == "C:/pdb"
+    with open(cmd[cmd.index("-cf") + 1], encoding="ascii") as f:
+        script = f.read()
+    # the fail-fast code of the start crash, and a second-chance access violation
+    assert "c0000409" in script and "av" in script
+    assert "kb" in script and ".dump /ma" in script and str(tmp_path) in script
+    # never stops at a prompt: the script ends by letting BK run
+    assert script.rstrip().endswith("g")

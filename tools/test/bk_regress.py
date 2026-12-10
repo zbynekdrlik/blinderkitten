@@ -222,9 +222,27 @@ def collect(socks, seconds):
     return frames
 
 
+def launch_command(exe, show):
+    """BK's command line. With BK_CDB set (CI), BK runs under cdb: the start crash 0xC0000409
+    leaves no WER dump or event (runs 48444836149, 48452996108, both builds), so the debugger
+    prints the stack and writes a full dump into BK_CDB_DUMPS instead."""
+    cdb = os.environ.get("BK_CDB")
+    if not cdb:
+        return [exe, show]
+    dump = os.path.join(os.environ["BK_CDB_DUMPS"], f"bk-{int(time.time() * 1000)}.dmp").replace("\\", "/")
+    report = f'.echo BK CRASH; .ecxr; kb 60; ~*kb 30; .dump /ma {dump}; q'
+    script = (f'sxe -c "{report}" -c2 "{report}" c0000409; '
+              f'sxd -c2 "{report}" av; g')
+    script_file = dump[:-4] + ".cdb"
+    with open(script_file, "w", encoding="ascii") as f:
+        f.write(script + "\n")
+    return [cdb, "-lines", "-y", os.environ.get("BK_CDB_SYMBOLS", ""), "-cf", script_file, exe, show]
+
+
 def launch(exe, show):
-    print(f"launch {exe} {show}", flush=True)
-    return subprocess.Popen([exe, os.path.abspath(show)], cwd=os.path.dirname(os.path.abspath(exe)))
+    cmd = launch_command(exe, os.path.abspath(show))
+    print("launch " + " ".join(cmd), flush=True)
+    return subprocess.Popen(cmd, cwd=os.path.dirname(os.path.abspath(exe)), stdin=subprocess.DEVNULL)
 
 
 def wait_for_output(socks, proc, timeout=180):
