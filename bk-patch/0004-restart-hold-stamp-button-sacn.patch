@@ -119,22 +119,69 @@ index 36d5cd6..96bbbe5 100644
  
  	void setDMXValuesIn(int numChannels, uint8* values);
 diff --git a/Source/Common/DMX/device/DMXSACNDevice.cpp b/Source/Common/DMX/device/DMXSACNDevice.cpp
-index b188c18..94ed1d1 100644
+index b188c18..cc7b287 100644
 --- a/Source/Common/DMX/device/DMXSACNDevice.cpp
 +++ b/Source/Common/DMX/device/DMXSACNDevice.cpp
-@@ -103,26 +103,29 @@ void DMXSACNDevice::sendDMXValuesInternal()
+@@ -1,5 +1,11 @@
+ #include "DMXSACNDevice.h"
+ #include "sacn/e131.c"
++#if JUCE_WINDOWS
++#include <WS2tcpip.h>
++#else
++#include <netdb.h>
++#include <arpa/inet.h>
++#endif
+ 
+ 
+ 
+@@ -97,32 +103,66 @@ void DMXSACNDevice::sendDMXRange(int startChannel, Array<int> values)
+     DMXDevice::sendDMXRange(startChannel, values);
+ }
+ 
++// The Remote Host may be a name (artnet-snv02.lan). The socket is IPv4, and JUCE's own lookup takes the
++// first address of any family (::1 for localhost on Windows), which an IPv4 socket cannot send to.
++juce::String DMXSACNDevice::getTargetIP()
++{
++    const juce::String host = remoteHost->stringValue().trim();
++    const double now = juce::Time::getMillisecondCounterHiRes();
++    const juce::ScopedLock sl(targetLock);
++    if (host == resolvedHost && (resolvedIP.isNotEmpty() || now < nextLookup)) return resolvedIP;
++
++    resolvedHost = host;
++    resolvedIP = "";
++    nextLookup = now + 5000;
++    addrinfo hints;
++    memset(&hints, 0, sizeof(hints));
++    hints.ai_family = AF_INET;
++    hints.ai_socktype = SOCK_DGRAM;
++    addrinfo* info = nullptr;
++    if (host.isNotEmpty() && getaddrinfo(host.toRawUTF8(), nullptr, &hints, &info) == 0 && info != nullptr)
++    {
++        char ip[INET_ADDRSTRLEN] = { 0 };
++        if (inet_ntop(AF_INET, &((sockaddr_in*)info->ai_addr)->sin_addr, ip, sizeof(ip)) != nullptr) resolvedIP = ip;
++        freeaddrinfo(info);
++    }
++    if (resolvedIP.isEmpty()) LOGERROR("sACN : no IPv4 address for Remote Host \"" << host << "\", next try in 5 s");
++    else if (resolvedIP != host) LOG("sACN : Remote Host " << host << " is " << resolvedIP);
++    return resolvedIP;
++}
++
+ void DMXSACNDevice::sendDMXValuesInternal()
+ {
+     if (!isReady) return;
      const int universe = universeParam->intValue();
      const int dmxLength = 512;
  
 -    juce::IPAddress targetIP("127.0.0.1");
-+    // the socket resolves a host name (artnet-snv02.lan) as well as an IP, and keeps the result
-+    juce::String target = remoteHost->stringValue().trim();
++    juce::String target;
      if (multicast->boolValue()) {
 -        targetIP = juce::IPAddress(239, 255, (universe >> 8) & 0xFF, universe & 0xFF);
--    }
--    else {
--        targetIP = juce::IPAddress(remoteHost->stringValue());
 +        target = juce::IPAddress(239, 255, (universe >> 8) & 0xFF, universe & 0xFF).toString();
+     }
+     else {
+-        targetIP = juce::IPAddress(remoteHost->stringValue());
++        target = getTargetIP();
++        if (target.isEmpty()) return;
      }
  
 -    //LOG("need to send to "+targetIP.toString());
@@ -159,6 +206,23 @@ index b188c18..94ed1d1 100644
  
      if (sent <= 0)
      {
+diff --git a/Source/Common/DMX/device/DMXSACNDevice.h b/Source/Common/DMX/device/DMXSACNDevice.h
+index d676243..d46b890 100644
+--- a/Source/Common/DMX/device/DMXSACNDevice.h
++++ b/Source/Common/DMX/device/DMXSACNDevice.h
+@@ -41,5 +41,12 @@ private:
+     juce::Uuid cid;
+     uint8_t sequenceNumber = 0;
+ 
++    // IPv4 address of the Remote Host, looked up once per name (a lookup can block)
++    juce::CriticalSection targetLock;
++    juce::String resolvedHost;
++    juce::String resolvedIP;
++    double nextLookup = 0;
++    juce::String getTargetIP();
++
+ 
+ };
 diff --git a/Source/Definitions/Stamp/Stamp.cpp b/Source/Definitions/Stamp/Stamp.cpp
 index c7f18e3..a1fc7e2 100644
 --- a/Source/Definitions/Stamp/Stamp.cpp

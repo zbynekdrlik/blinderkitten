@@ -418,6 +418,8 @@ def quit_check(exe, show, label, timeout=60):
 
 def restart_check(exe, show, settle=12.0):
     """0 = the lights show no blackout over a BK start and a BK close, 1 = they do."""
+    sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
+    import bk_mcp
     socks = open_sockets()
     proc = launch(exe, show)
     try:
@@ -435,10 +437,17 @@ def restart_check(exe, show, settle=12.0):
         if not lit:
             raise SystemExit("the settled look is all dark: nothing to check")
         up = darker(look, starting)
+        # started cuelists make the show "changed": without a save the close only opens "Save?"
+        with open(bk_mcp.default_token_file(), encoding="utf-8") as f:
+            client = bk_mcp.Client(f.read().strip()).connect()
+        client.call("bk_save", {"path": os.path.abspath(show)})
         close_gently(proc)
         closing, end = [], time.time() + 60
         while proc.poll() is None and time.time() < end:
             closing += collect(socks, 0.1)
+        if proc.poll() is None:
+            bk_state(proc, "restart")
+            raise SystemExit("BK did not close within 60 s: the close is not checked")
         closing += collect(socks, 1.0)
     finally:
         if proc.poll() is None:
