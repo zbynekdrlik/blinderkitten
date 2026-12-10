@@ -11,6 +11,11 @@ on:
   pull_request:
     paths: ["bk-patch/**", ".github/workflows/bk-build.yml", "tools/test/bk_regress.py", "tools/bk_mcp.py"]
   workflow_dispatch:
+    inputs:
+      artifacts_run:
+        description: "Run id whose build artifacts to test (skips the 50 min builds); empty = build"
+        required: false
+        default: ""
 
 env:
   BK_TAG: 1.0.1b99
@@ -18,6 +23,7 @@ env:
 
 jobs:
   build:
+    if: ${{ github.event_name != 'workflow_dispatch' || inputs.artifacts_run == '' }}
     runs-on: windows-2022
     strategy:
       matrix:
@@ -95,8 +101,16 @@ jobs:
             BlinderKitten.exe.sha256
           if-no-files-found: error
 
+      - uses: actions/upload-artifact@v4
+        if: matrix.variant == 'patched'
+        with:
+          name: BlinderKitten-${{ env.BK_TAG }}-newlevel-pdb
+          path: bk/Builds/VisualStudio2022_CI/x64/Release/App/BlinderKitten.pdb
+          if-no-files-found: error
+
   regress:
     needs: build
+    if: ${{ !cancelled() && (needs.build.result == 'success' || (github.event_name == 'workflow_dispatch' && inputs.artifacts_run != '')) }}
     runs-on: windows-2022
     timeout-minutes: 60
     env:
@@ -112,11 +126,22 @@ jobs:
         with:
           name: BlinderKitten-${{ env.BK_TAG }}-baseline
           path: run/baseline
+          run-id: ${{ inputs.artifacts_run || github.run_id }}
+          github-token: ${{ github.token }}
 
       - uses: actions/download-artifact@v4
         with:
           name: BlinderKitten-${{ env.BK_TAG }}-newlevel
           path: run/patched
+          run-id: ${{ inputs.artifacts_run || github.run_id }}
+          github-token: ${{ github.token }}
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: BlinderKitten-${{ env.BK_TAG }}-newlevel-pdb
+          path: run/pdb
+          run-id: ${{ inputs.artifacts_run || github.run_id }}
+          github-token: ${{ github.token }}
 
       - name: Keep a crash dump of BlinderKitten.exe (Windows Error Reporting LocalDumps)
         shell: pwsh
@@ -126,7 +151,15 @@ jobs:
           New-Item -Path $k -Force | Out-Null
           New-Item -ItemType Directory -Force -Path "$env:GITHUB_WORKSPACE\run\dumps" | Out-Null
           Set-ItemProperty -Path $k -Name DumpFolder -Value "$env:GITHUB_WORKSPACE\run\dumps" -Type ExpandString
-          Set-ItemProperty -Path $k -Name DumpType -Value 1 -Type DWord
+          Set-ItemProperty -Path $k -Name DumpType -Value 2 -Type DWord
+          foreach ($w in "HKLM:\SOFTWARE\Microsoft\Windows\Windows Error Reporting", "HKLM:\SOFTWARE\Policies\Microsoft\Windows\Windows Error Reporting") {
+            if (Test-Path $w) { Get-ItemProperty $w | Format-List Disabled, DontShowUI }
+          }
+          Set-ItemProperty -Path "HKLM:\SOFTWARE\Microsoft\Windows\Windows Error Reporting" -Name Disabled -Value 0 -Type DWord
+          Set-ItemProperty -Path "HKLM:\SOFTWARE\Microsoft\Windows\Windows Error Reporting" -Name DontShowUI -Value 1 -Type DWord
+          Set-Service WerSvc -StartupType Manual
+          Start-Service WerSvc
+          Get-Service WerSvc | Format-Table Name, Status, StartType
 
       - name: Runtime DLLs of the official install, next to both exes
         shell: bash
@@ -183,6 +216,14 @@ jobs:
           python tools/test/bk_regress.py startup run/baseline/BlinderKitten.exe run/show_startup.olga 25 startup-baseline || rc=$?
           if [ "$rc" -ne 1 ]; then echo "expected a blink from the unpatched build, got exit $rc"; exit 1; fi
 
+      - name: Patched BK with MCP starts 5 times in a row (#21, crash 0xC0000409 at start)
+        if: ${{ !cancelled() && steps.shows.outcome == 'success' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          python tools/test/bk_regress.py settings "$APPDATA/BlinderKitten/BlinderKitten.settings" --mcp
+          python tools/test/bk_regress.py mcp-starts run/patched/BlinderKitten.exe run/show.olga 5
+
       - name: MCP answers (#21)
         if: ${{ !cancelled() && steps.shows.outcome == 'success' }}
         shell: bash
@@ -212,6 +253,12 @@ jobs:
             Where-Object Message -Match "BlinderKitten" | Format-List TimeCreated, Id, Message
           Get-ChildItem -Recurse "$env:APPDATA\BlinderKitten" -ErrorAction SilentlyContinue | Select-Object FullName, Length, LastWriteTime | Format-Table -AutoSize
           Get-ChildItem run\dumps -ErrorAction SilentlyContinue | Format-Table Name, Length -AutoSize
+          $cdb = "${env:ProgramFiles(x86)}\Windows Kits\10\Debuggers\x64\cdb.exe"
+          if (-not (Test-Path $cdb)) { "no cdb at $cdb" }
+          foreach ($d in Get-ChildItem run\dumps -Filter *.dmp -ErrorAction SilentlyContinue) {
+            "==== $($d.Name)"
+            & $cdb -z $d.FullName -y "$env:GITHUB_WORKSPACE\run\pdb;srv*C:\symcache*https://msdl.microsoft.com/download/symbols" -i run\patched -c ".ecxr; kb 40; !analyze -v; q" | Select-Object -Last 150
+          }
 
       - uses: actions/upload-artifact@v4
         if: always()

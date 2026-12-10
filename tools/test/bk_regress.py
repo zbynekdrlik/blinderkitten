@@ -9,6 +9,7 @@ unpatched build and once with ours, then compare the two recordings.
     bk_regress.py compare <baseline.json> <patched.json> [--tol N]
     bk_regress.py startup <BlinderKitten.exe> <show.olga> <seconds> [screenshot label]
     bk_regress.py mcp <BlinderKitten.exe> <show.olga>
+    bk_regress.py mcp-starts <BlinderKitten.exe> <show.olga> <times>
 
 Scenario (from the show itself): every cuelist: go, wait until the fade has ended (no DMX
 change for 0.5 s), record 1.5 s, off; then cuelist 10 on for the rest: every effect and carousel
@@ -333,6 +334,29 @@ def find(client, query, scope=None, address=None):
     raise SystemExit(f"organic_browse found no {query!r} ({address}) in {[i.get('address') for i in items]}")
 
 
+def mcp_starts(exe, show, times):
+    """Start the patched BK with MCP enabled `times` times; each start must send DMX and answer
+    tools/list. A crash at start (0xC0000409, runs 48420898795 and 48435218028, 2 of 6 starts)
+    fails it, with the screenshot and the crash dump of that start."""
+    sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
+    import bk_mcp
+    socks = open_sockets()
+    for n in range(1, times + 1):
+        proc = launch(exe, show)
+        try:
+            wait_for_output(socks, proc)
+            with open(bk_mcp.default_token_file(), encoding="utf-8") as f:
+                tools = bk_mcp.Client(f.read().strip()).connect().tools()
+            print(f"start {n}/{times}: DMX and {len(tools)} MCP tools", flush=True)
+        except BaseException:
+            bk_state(proc, f"mcp-start-{n}")
+            raise
+        finally:
+            proc.kill()
+            proc.wait()
+    return 0
+
+
 def mcp_check(exe, show):
     sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
     import bk_mcp
@@ -399,6 +423,8 @@ def main(argv):
         return 1 if diffs else 0
     if cmd == "startup":
         return startup(argv[1], argv[2], float(argv[3]), argv[4] if len(argv) > 4 else "startup")
+    if cmd == "mcp-starts":
+        return mcp_starts(argv[1], argv[2], int(argv[3]))
     if cmd == "mcp":
         return mcp_check(argv[1], argv[2])
     print(__doc__)
