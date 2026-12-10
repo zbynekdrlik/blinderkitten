@@ -61,6 +61,8 @@ MCP reply alone.
   an ArtPoll from dev1 (10.77.9.195, same /23) so replies do not land in Resolume on songs-snv.
 - Copy a universe to another node port in BK, not in the node (owner). A pass-through cannot be added
   over MCP: duplicate an interface that already has one (GOVEE), change universe, host and target, and
-  chain it. Now: HLAVNE SVETLA -> viz1 and "snv02 uni 1" (.46 univ 1) -> "artnet 221 uni 1" (.45 univ 2).
+  chain it. Owner rule: a free node port carries a copy of the main lights. Now: HLAVNE SVETLA -> viz1 and
+  "snv02 uni 1" -> "snv01 uni 1" -> "snv01 uni 3" -> "snv01 uni 0" -> "artnet 221 uni 1" (.45 univ 2);
+  switching one of these off cuts every copy after it. "artnet 221 uni 0" is off (it sent zeros).
   Compare the universes on the wire (claude_work\artnet_compare.py) BEFORE switching the node port.
 - A second launch of BlinderKitten.exe does not start a second BK: the running one reloads the show.
