@@ -1,6 +1,6 @@
 # Builds BlinderKitten 1.0.1b99 (the version on songs-snv) twice: unpatched (baseline) and with
 # our patches from bk-patch/: 0001 startup cuelist (#19), 0002 Stamp average colour (#20),
-# 0003 MCP server (#21). Then runs both with the real show on loopback and fails when the patched
+# 0003 MCP server (#21); both builds get the upstream crash fixes bk-patch/fix-*. Then runs both with the real show on loopback and fails when the patched
 # build's DMX output differs from the baseline's (tools/test/bk_regress.py).
 # Only BlinderKitten.exe is replaced on the machine: the DLLs of the official 1.0.1b99 install stay.
 name: BlinderKitten build
@@ -52,6 +52,21 @@ jobs:
       - name: Link JUCE where the project also looks for it (..\..\..\JUCE)
         shell: cmd
         run: mklink /J JUCE bk\JUCE
+
+      # Crash fixes go into both builds, so the baseline is upstream without our features but
+      # without the upstream start crash either: fix-0001 DMXDevice started its send thread in
+      # the base constructor and crashed with _purecall/abort 0xC0000409 at start, about one start
+      # in four (dumps of run 48460370112, both builds).
+      - name: Apply crash fixes
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd bk
+          for p in ../ours/bk-patch/fix-*.patch; do
+            echo "applying $p"
+            git apply --check "$p"
+            git apply "$p"
+          done
 
       - name: Apply patches
         if: matrix.variant == 'patched'
@@ -219,13 +234,13 @@ jobs:
           python tools/test/bk_regress.py startup run/baseline/BlinderKitten.exe run/show_startup.olga 25 startup-baseline || rc=$?
           if [ "$rc" -ne 1 ]; then echo "expected a blink from the unpatched build, got exit $rc"; exit 1; fi
 
-      - name: Patched BK with MCP starts 5 times in a row (#21, crash 0xC0000409 at start)
+      - name: Patched BK with MCP starts 10 times in a row (#21, crash 0xC0000409 at start)
         if: ${{ !cancelled() && steps.shows.outcome == 'success' }}
         shell: bash
         run: |
           set -euo pipefail
           python tools/test/bk_regress.py settings "$APPDATA/BlinderKitten/BlinderKitten.settings" --mcp
-          python tools/test/bk_regress.py mcp-starts run/patched/BlinderKitten.exe run/show.olga 5
+          python tools/test/bk_regress.py mcp-starts run/patched/BlinderKitten.exe run/show.olga 10
 
       - name: MCP answers (#21)
         if: ${{ !cancelled() && steps.shows.outcome == 'success' }}
