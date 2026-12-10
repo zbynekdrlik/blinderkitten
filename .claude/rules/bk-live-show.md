@@ -24,7 +24,7 @@ MCP reply alone.
   moves; the fixtures' hardware strobe restarts on every DMX change and stays dark while moving):
   222 Strobe beamy (group 6, intensity), 223 Strobe parky (group 7, intensity), 221 Strobe bary
   (group 13, `/control/channelTypes/masterDimmer` — the 120ch bars have no intensity channel).
-  Relative mode, square curve (keys 0 -> 1 Hold, 0.5 -> 0 Hold, curve origin 1 = on unchanged /
+  Relative mode, square curve, ~20 % on like a real strobe flash (keys 0 -> 1 Hold, 0.2 -> 0 Hold, curve origin 1 = on unchanged /
   off -1), elements spread 0, layer 10 (layer 1 was overridden by the cuelists), Auto Start off.
   Bottom row r8 c1/c2/c3 = Effect Toggle 222/223/221; fader c5 "strobe" = Generic Actions
   "Effect Speed" of the three, Max Speed 600 (= 10 flashes/s). The hardware-strobe cuelists
