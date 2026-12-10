@@ -66,3 +66,9 @@ def test_refuses_to_overwrite():
 def test_source_name_can_be_given():
     d = bk_ndi.add_ndi(show(), "OTHER (X)")
     assert params(d["stamp"]["items"][1])["/ndiSource"] == "OTHER (X)"
+
+
+def test_buttons_show_the_stamp_name():
+    # a Generic Actions button has no text of its own: on songs-snv both cells were blank (v5)
+    btns = [params(b) for b in bk_ndi.add_ndi(show())["virtualButton"]["items"][1:]]
+    assert [b["/customText"] for b in btns] == ["NDI pixel", "NDI priemer"]

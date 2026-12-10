@@ -87,9 +87,11 @@ def stamp(sid, name, average, source):
             "type": "Stamp"}
 
 
-def button(row, sid):
+def button(row, sid, name):
+    # a Generic Actions button shows no text of its own: Custom Text names it
     return {"parameters": [p("/pageNumber", BUTTON_PAGE, hexMode=False), p("/rowNumber", row, hexMode=False),
-                           p("/colNumber", BUTTON_COL, hexMode=False), p("/targetType", "Generic Actions")],
+                           p("/colNumber", BUTTON_COL, hexMode=False), p("/targetType", "Generic Actions"),
+                           p("/customText", name)],
             "niceName": f"VirtualButton p{BUTTON_PAGE} c{BUTTON_COL} r{row} ",
             "containers": {"genericActions": {"hideInEditor": False, "items": [
                 {"parameters": [p("/stampID", sid, hexMode=False)], "niceName": "Stamp Toggle",
@@ -116,7 +118,7 @@ def add_ndi(d, source=NDI_SOURCE):
             raise SystemExit(f"virtual button page {BUTTON_PAGE} column {BUTTON_COL} is not free")
     plans.append(layout())
     stamps.extend(stamp(sid, name, avg, source) for sid, name, avg in STAMPS)
-    buttons.extend(button(row, sid) for row, (sid, _, _) in enumerate(STAMPS, start=1))
+    buttons.extend(button(row, sid, name) for row, (sid, name, _) in enumerate(STAMPS, start=1))
     return d
 
 
