@@ -48,11 +48,11 @@ MCP reply alone.
   click instead of counting clicks.
 - Back up the .olga before each change (`claude_work\NewLevelChurch_claude_v5.before-<what>.olga`)
   and `bk_save` after it.
-- Art-Net nodes 10.77.9.221 and 10.77.9.222 = LogicSync "Art-Net LAN33A-DMX4" (fw 265, 4 DMX
+- Art-Net nodes (owner names: artnet-snv01 10.77.9.221 -> .45, artnet-snv02 = 10.77.9.46 (was .222, done), artnet-snv03 .220 -> .47) = LogicSync "Art-Net LAN33A-DMX4" (fw 265, 4 DMX
   ports each, firmware V1.9). Web UI only for a while after power-up, then closed: it is a JSON
   API — GET /json/artnet.txt|params.txt|network.txt, POST /json {"params.txt":{"refresh rate":44}}
   (post a whole section: an empty object resets it), POST /json/action {"reboot":1}. .222: DMX
   refresh 44 (was 40), failsafe hold, protocol sACN since 2026-12-10 (#27): ports A/B sACN 1, C 3,
-  D 4; BK HLAVNE SVETLA / LED BAR 1-4 / LED BAR 5-8 send sACN unicast to 10.77.9.222:5568 univ 1/3/4.
+  D 4; BK HLAVNE SVETLA / LED BAR 1-4 / LED BAR 5-8 send sACN unicast to 10.77.9.46:5568 univ 1/3/4 (node moved from .222 to .46).
   Rollback: claude_work\node_222_artnet_backup.json + ...before-sacn.olga. Identify nodes with
   an ArtPoll from dev1 (10.77.9.195, same /23) so replies do not land in Resolume on songs-snv.
