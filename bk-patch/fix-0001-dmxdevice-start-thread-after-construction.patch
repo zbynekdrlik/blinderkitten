@@ -1,0 +1,84 @@
+diff --git a/Source/Common/DMX/device/DMXDevice.cpp b/Source/Common/DMX/device/DMXDevice.cpp
+index 5c8d935..1448dec 100644
+--- a/Source/Common/DMX/device/DMXDevice.cpp
++++ b/Source/Common/DMX/device/DMXDevice.cpp
+@@ -36,8 +36,10 @@ DMXDevice::DMXDevice(const String& name, Type _type, bool canReceive) :
+ 	addChildControllableContainer(outputCC, true);
+ 	alwaysSend = outputCC->addBoolParameter("Always Send", "If checked, the device will always send the stored values to the constant rate set by the target rate parameter.\nIf you experience some lags, try unchecking this option.", true);
+ 	targetRate = outputCC->addIntParameter("Target send rate", "If fixed rate is checked, this is the frequency in Hz of the sending rate", 40, 1, 100);
+-	
+-	if (alwaysSend->boolValue()) startThread(juce::Thread::Priority::highest);
++
++	// The send thread starts in create(), once the subclass is constructed: started here, run()
++	// could call the pure virtual sendDMXValuesInternal() before the subclass exists (_purecall,
++	// abort, exit code 0xC0000409 at start).
+ }
+ 
+ DMXDevice::~DMXDevice()
+@@ -113,34 +115,35 @@ void DMXDevice::clearDevice()
+ 
+ DMXDevice* DMXDevice::create(Type type)
+ {
++	DMXDevice* d = nullptr;
+ 	switch (type)
+ 	{
+ 	case OPENDMX:
+-		return new DMXOpenUSBDevice();
++		d = new DMXOpenUSBDevice();
+ 		break;
+ 
+ 	case ENTTEC_DMXPRO:
+-		return new DMXEnttecProDevice();
++		d = new DMXEnttecProDevice();
+ 		break;
+ 
+ 	case ENTTEC_MK2:
+-		return new DMXEnttecProDevice(); //tmp but seems to work for 1 universe
++		d = new DMXEnttecProDevice(); //tmp but seems to work for 1 universe
+ 		break;
+ 
+ 	case ARTNET:
+-		return new DMXArtNetDevice();
++		d = new DMXArtNetDevice();
+ 		break;
+ 
+ 	case EUROLITE:
+-		return new DMXEuroliteDevice();
++		d = new DMXEuroliteDevice();
+ 		break;
+ 
+ 	case SACN:
+-		return new DMXSACNDevice();
++		d = new DMXSACNDevice();
+ 		break;
+ 
+ 	case DMXKING:
+-		return new DMXKingDevice();
++		d = new DMXKingDevice();
+ 		break;
+ 
+ 	default:
+@@ -148,7 +151,8 @@ DMXDevice* DMXDevice::create(Type type)
+ 		break;
+ 	}
+ 
+-	return nullptr;
++	if (d != nullptr && d->alwaysSend->boolValue()) d->startThread(juce::Thread::Priority::highest);
++	return d;
+ }
+ 
+ void DMXDevice::onControllableFeedbackUpdate(ControllableContainer* cc, Controllable* c)
+diff --git a/Source/Definitions/Interface/interfaces/dmx/DMXInterface.cpp b/Source/Definitions/Interface/interfaces/dmx/DMXInterface.cpp
+index 3c60475..1e68753 100644
+--- a/Source/Definitions/Interface/interfaces/dmx/DMXInterface.cpp
++++ b/Source/Definitions/Interface/interfaces/dmx/DMXInterface.cpp
+@@ -66,6 +66,9 @@ DMXInterface::DMXInterface() :
+ DMXInterface::~DMXInterface()
+ {
+ 	tester = nullptr;
++	// Stop the device's send thread while the device is whole: ~DMXDevice stops it only after the
++	// subclass is destroyed, and run() would call the pure virtual sendDMXValuesInternal().
++	if (dmxDevice != nullptr) dmxDevice->clearDevice();
+ }
+ 
+ void DMXInterface::clearItem()

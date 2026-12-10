@@ -1,0 +1,114 @@
+Subject: [PATCH] Stamp: Average colour option, the whole selection takes the mean colour of the video
+
+diff --git a/Source/Definitions/Stamp/Stamp.cpp b/Source/Definitions/Stamp/Stamp.cpp
+index 0e08324..c7f18e3 100644
+--- a/Source/Definitions/Stamp/Stamp.cpp
++++ b/Source/Definitions/Stamp/Stamp.cpp
+@@ -45,6 +45,7 @@ Stamp::Stamp(var params) :
+ 	videoSize = addPoint2DParameter("Video size", "Size of the video");
+ 	videoSize->setBounds(0,0,999,999);
+ 	videoSize->setDefaultPoint(1,1);
++	averageColour = addBoolParameter("Average colour", "If checked, every fixture of the selection takes the average colour of the whole video instead of the pixel at its layout position", false);
+ 
+ 	isStampOn = addBoolParameter("is ON", "Enable or disable this Stamp",false);
+ 	isStampOn->isControllableFeedbackOnly;
+@@ -139,6 +140,9 @@ void Stamp::onContainerParameterChangedInternal(Parameter* p) {
+ 	if (p == ndiParam) {
+ 		updateDevice();
+ 	}
++	if (p == averageColour) {
++		pleaseComputeIfRunning();
++	}
+ }
+ 
+ void Stamp::triggerTriggered(Trigger* t) {
+@@ -262,8 +266,9 @@ void Stamp::computeData() {
+ 	//LOG("computing");
+ 	ScopedLock lock(isComputing);
+ 	Layout* l = Brain::getInstance()->getLayoutById(layoutId->intValue());
+-	if (l == nullptr) return;
+-	l->computeData();
++	bool average = averageColour->boolValue();
++	if (l == nullptr && !average) return;
++	if (l != nullptr) l->computeData();
+ 	selection.computeSelection();
+ 	subFixtureToPixelPosition.clear();
+ 	sfcToStampMappings.clear();
+@@ -274,12 +279,16 @@ void Stamp::computeData() {
+ 	Range<float> rangeY(min.y, max.y);
+ 
+ 	for (SubFixture* sf : selection.computedSelectedSubFixtures) {
+-		if (!l->subFixtToPos.contains(sf)) continue;
+-		std::shared_ptr<Point<float>> layoutPos = l->subFixtToPos.getReference(sf);
+-		if (!rangeX.contains(layoutPos->x)) continue;
+-		if (!rangeY.contains(layoutPos->y)) continue;
+-		double x = jmap(layoutPos->x, min.x, max.x,0.f,1.f);
+-		double y = jmap(layoutPos->y, min.y, max.y,1.f,0.f);
++		double x = 0.5;
++		double y = 0.5;
++		if (!average) {
++			if (!l->subFixtToPos.contains(sf)) continue;
++			std::shared_ptr<Point<float>> layoutPos = l->subFixtToPos.getReference(sf);
++			if (!rangeX.contains(layoutPos->x)) continue;
++			if (!rangeY.contains(layoutPos->y)) continue;
++			x = jmap(layoutPos->x, min.x, max.x,0.f,1.f);
++			y = jmap(layoutPos->y, min.y, max.y,1.f,0.f);
++		}
+ 		subFixtureToPixelPosition.set(sf, {x,y});
+ 
+ 		for (StampMapping* map : mappings.items) {
+@@ -307,7 +316,7 @@ float Stamp::applyToChannel(SubFixtureChannel* fc, float currentVal, double now)
+ 	if (sf == nullptr) return currentVal;
+ 	if (!subFixtureToPixelPosition.contains(sf)) return currentVal;
+ 	Point<double> pixelPos = subFixtureToPixelPosition.getReference(sf);
+-	Colour pixel = bitmapData->getPixelColour(pixelPos.x*(image.getWidth()-1), pixelPos.y * (image.getHeight()-1));
++	Colour pixel = averageColour->boolValue() ? averagePixel : bitmapData->getPixelColour(pixelPos.x*(image.getWidth()-1), pixelPos.y * (image.getHeight()-1));
+ 	float pixelVal = 0;
+ 
+ 	if (!sfcToStampMappings.contains(fc)) return currentVal;
+@@ -440,5 +449,28 @@ void Stamp::videoFrameReceived(NDIlib_video_frame_v2_t* frame)
+ 	}
+ 
+ 	std::memcpy(bitmapData->data, frameData, width * height * 4);
++	if (averageColour->boolValue()) computeAveragePixel();
++}
+ 
+-}
+\ No newline at end of file
++void Stamp::computeAveragePixel()
++{
++	// mean of a 64 x 36 sample grid: enough for one colour, cheap at every frame
++	int w = image.getWidth();
++	int h = image.getHeight();
++	if (bitmapData == nullptr || w <= 0 || h <= 0) return;
++	int stepX = jmax(1, w / 64);
++	int stepY = jmax(1, h / 36);
++	double r = 0, g = 0, b = 0;
++	int n = 0;
++	for (int y = stepY / 2; y < h; y += stepY) {
++		for (int x = stepX / 2; x < w; x += stepX) {
++			Colour c = bitmapData->getPixelColour(x, y);
++			r += c.getFloatRed();
++			g += c.getFloatGreen();
++			b += c.getFloatBlue();
++			n++;
++		}
++	}
++	if (n == 0) return;
++	averagePixel = Colour::fromFloatRGBA((float)(r / n), (float)(g / n), (float)(b / n), 1.0f);
++}
+diff --git a/Source/Definitions/Stamp/Stamp.h b/Source/Definitions/Stamp/Stamp.h
+index b88dbe8..bbb60a1 100644
+--- a/Source/Definitions/Stamp/Stamp.h
++++ b/Source/Definitions/Stamp/Stamp.h
+@@ -56,6 +56,10 @@ public:
+     
+     Point2DParameter* videoPosition;
+     Point2DParameter* videoSize;
++    // every selected subfixture takes the average colour of the whole frame (no layout needed)
++    BoolParameter* averageColour;
++    Colour averagePixel;
++    void computeAveragePixel();
+ 
+     BoolParameter* isStampOn;
+     bool isOn = false;

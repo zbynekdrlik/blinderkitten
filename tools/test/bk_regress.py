@@ -1,0 +1,443 @@
+"""DMX regression test: does our patched BK output exactly what the original BK outputs? (#21)
+
+Runs ONE BlinderKitten exe with a mk_loopback.py copy of the show, drives a fixed scenario over
+OSC (UDP 42000) and records the Art-Net it sends on 127.0.0.1:16454-16465. Run it once with the
+unpatched build and once with ours, then compare the two recordings.
+
+    bk_regress.py settings <out BlinderKitten.settings> [--mcp]
+    bk_regress.py record <BlinderKitten.exe> <show.olga> <out.json>
+    bk_regress.py compare <baseline.json> <patched.json> [--tol N]
+    bk_regress.py startup <BlinderKitten.exe> <show.olga> <seconds> [screenshot label]
+    bk_regress.py mcp <BlinderKitten.exe> <show.olga>
+    bk_regress.py mcp-starts <BlinderKitten.exe> <show.olga> <times>
+
+Scenario (from the show itself): every cuelist: go, wait until the fade has ended (no DMX
+change for 0.5 s), record 1.5 s, off; then cuelist 10 on for the rest: every effect and carousel
+started, its fade in waited out, 3 cycles recorded (from its speed, 3 s to 15 s), stopped;
+then grandmaster 50 %. After every step the output must stand still again before the next one.
+A fixed window cut fades and effect cycles at random points (run 48394394208: cuelist 2 has a
+2 s fade, effect 208 a 2 s cycle), so the two builds differed only by when sampling started.
+A step's record is, per universe and channel, the min and max value over the record window.
+
+compare fails (exit 1) when any channel's min or max differs by more than --tol (default 4),
+when a step exists in one recording only, or when the baseline never lit anything (a run in
+which BK did not really play the show must never pass).
+
+startup records what BK sends while it opens the show and exits 1 on a blink to black before
+the first lit frame (the #19 check; see startup_frames.py).
+
+mcp starts the patched BK with MCP enabled and, through tools/bk_mcp.py, lists the tools, finds
+the effect manager, creates an effect, checks it is there, removes it again. Exit 1 on any failure.
+"""
+import json
+import os
+import select
+import socket
+import struct
+import subprocess
+import sys
+import time
+
+OSC_ADDR = ("127.0.0.1", 42000)
+PORTS = range(16454, 16466)
+REC = 1.5  # record window of a step whose output stands still (a cuelist)
+MARGIN = 0.3  # added to every fade in and effect cycle
+REC_MAX = 15.0  # longest record window, for very slow effects
+CYCLES, REC_RUN_MIN = 3, 3.0  # an effect records 3 cycles and at least 3 s: frames land on other
+                              # phases each cycle, so the max finds the real peak (effect 31, run
+                              # 48407381304: 1 cycle of 1.4 s caught its peak as 242 or 250)
+QUIET, STABLE_MAX = 0.5, 10.0  # "stable" = no DMX change for QUIET s; give up after STABLE_MAX s
+BK_DEFAULT_SPEED = 5.0  # Effect/Carousel "Speed" default, cycles per minute (not saved when left)
+
+
+# ---------- pure parts (unit-tested) ----------
+
+def osc_message(addr, *floats):
+    def pad(b):
+        return b + b"\x00" * (4 - len(b) % 4)
+    tags = "," + "f" * len(floats)
+    return pad(addr.encode()) + pad(tags.encode()) + b"".join(struct.pack(">f", f) for f in floats)
+
+
+def parse_artnet(pkt):
+    """(universe, 512-byte dmx) for an ArtDmx packet, else None."""
+    if not pkt.startswith(b"Art-Net\0") or pkt[8:10] != b"\x00\x50":
+        return None
+    universe = pkt[14] | (pkt[15] << 8)
+    length = (pkt[16] << 8) | pkt[17]
+    dmx = pkt[18:18 + length]
+    return universe, dmx + b"\x00" * (512 - len(dmx))
+
+
+def items_by_id(show, key):
+    """{id: {controlAddress: value}} of a show's cuelists, effects or carousels."""
+    out = {}
+    for it in show.get(key, {}).get("items", []):
+        p = {x.get("controlAddress"): x.get("value") for x in it.get("parameters", [])}
+        if isinstance(p.get("/id"), int):
+            out[p["/id"]] = p
+    return out
+
+
+def item_ids(show, key):
+    return sorted(items_by_id(show, key))
+
+
+def running_step(kind, item_id, params):
+    """An effect or carousel step: wait out its fade in, then record one full cycle."""
+    settle = float(params.get("/fadeIn", 0)) + MARGIN
+    speed = float(params.get("/speed", BK_DEFAULT_SPEED))
+    rec = min(max(CYCLES * 60.0 / speed, REC_RUN_MIN) + MARGIN, REC_MAX) if speed > 0 else REC_MAX
+    return (f"{kind} {item_id}", [(f"/{kind}/{item_id}/start",)], [(f"/{kind}/{item_id}/stop",)], settle, rec)
+
+
+def scenario(show):
+    """Steps: (name, [osc before], [osc after], settle, rec). settle None = wait until the DMX
+    output stands still (a cue fade has ended); a number = wait that long (an effect never stands
+    still, so it waits its fade in). After every step the recorder waits for the output to stand
+    still again, so each step starts from the same state."""
+    steps = []
+    cuelists = item_ids(show, "cuelist")
+    for c in cuelists:
+        steps.append((f"cuelist {c}", [(f"/cuelist/{c}/go",)], [(f"/cuelist/{c}/off",)], None, REC))
+    base = 10 in cuelists
+    if base:
+        steps.append(("base cuelist 10", [("/cuelist/10/go",)], [], None, REC))
+    for kind in ("effect", "carousel"):
+        for i, params in sorted(items_by_id(show, kind).items()):
+            steps.append(running_step(kind, i, params))
+    steps.append(("grandmaster 0.5", [("/grandmaster", 0.5)], [("/grandmaster", 1.0)], None, REC))
+    if base:
+        steps.append(("base off", [("/cuelist/10/off",)], [], None, REC))
+    return steps
+
+
+def unchanged(last, frames):
+    """Update last ({"port/uni": dmx}) with frames; True when no universe changed or appeared."""
+    same = True
+    for port, uni, dmx in frames:
+        key = f"{port}/{uni}"
+        if last.get(key) != dmx:
+            last[key] = dmx
+            same = False
+    return same
+
+
+def envelope(frames):
+    """frames: list of (port, universe, dmx). -> {"port/universe": [mins, maxs, steps]}, where
+    steps is the largest change between two frames in a row: how far apart two samplings of the
+    same signal can land."""
+    env, last = {}, {}
+    for port, uni, dmx in frames:
+        key = f"{port}/{uni}"
+        if key not in env:
+            env[key] = [list(dmx), list(dmx), [0] * len(dmx)]
+        else:
+            lo, hi, st = env[key]
+            prev = last[key]
+            for i, v in enumerate(dmx):
+                lo[i] = min(lo[i], v)
+                hi[i] = max(hi[i], v)
+                st[i] = max(st[i], abs(v - prev[i]))
+        last[key] = dmx
+    return env
+
+
+def compare(base, patched, tol=4):
+    """-> list of difference strings (empty = same output). A channel may differ by tol, or by
+    the largest frame-to-frame step BOTH builds recorded on it (the smaller one, so a channel
+    that is dead or still in one build keeps the plain tolerance): a fast effect peak sampled at
+    another moment (effect 31, run 48420898795: max 250 vs 255 with steps of 40)."""
+    diffs = []
+    if not any(any(env[1]) for step in base.values() for env in step.values()):
+        diffs.append("baseline never lit any channel: BK did not play the show")
+    for name in sorted(set(base) | set(patched)):
+        if name not in base or name not in patched:
+            diffs.append(f"{name}: only in {'patched' if name not in base else 'baseline'}")
+            continue
+        a, b = base[name], patched[name]
+        for key in sorted(set(a) | set(b)):
+            if key not in a or key not in b:
+                if any(any(x) for x in (a.get(key) or b.get(key))[:2]):
+                    diffs.append(f"{name} {key}: universe sent by one build only")
+                continue
+            sa = a[key][2] if len(a[key]) > 2 else [0] * len(a[key][0])
+            sb = b[key][2] if len(b[key]) > 2 else [0] * len(b[key][0])
+            for which, (la, lb) in (("min", (a[key][0], b[key][0])), ("max", (a[key][1], b[key][1]))):
+                bad = [(i + 1, x, y) for i, (x, y) in enumerate(zip(la, lb))
+                       if abs(x - y) > max(tol, min(sa[i], sb[i]))]
+                if bad:
+                    diffs.append(f"{name} {key} {which}: {len(bad)} channels differ, first {bad[:5]}")
+    return diffs
+
+
+def settings_xml(mcp=False):
+    """A BlinderKitten.settings for a test PC: no update check, no autosave prompt, software
+    renderer, OSC remote control on (and MCP on for the patched build)."""
+    containers = {
+        "startupAndUpdate": {"parameters": [
+            {"value": False, "controlAddress": "/checkUpdatesOnStartup"},
+            {"value": False, "controlAddress": "/updateHelpOnStartup"}]},
+        "interface": {"parameters": [{"value": False, "controlAddress": "/useOpenGLRenderer"}]},
+        "saveAndLoad": {"parameters": [
+            {"value": False, "controlAddress": "/enableAuto_save"},
+            {"value": False, "controlAddress": "/askToRestoreOnStartup"}]},
+        "oscRemoteControl": {"parameters": [{"value": True, "controlAddress": "/enabled"}]},
+    }
+    if mcp:
+        containers["mcp"] = {"parameters": [{"value": True, "controlAddress": "/enabled"}]}
+    gs = json.dumps({"containers": containers})
+    esc = gs.replace("&", "&amp;").replace('"', "&quot;").replace("<", "&lt;").replace(">", "&gt;")
+    return ('<?xml version="1.0" encoding="UTF-8"?>\n\n<PROPERTIES>\n'
+            '  <VALUE name="lastVersion" val="1.0.1b99"/>\n'
+            f'  <VALUE name="globalSettings" val="{esc}"/>\n</PROPERTIES>\n')
+
+
+# ---------- running BK ----------
+
+def open_sockets():
+    socks = []
+    for p in PORTS:
+        s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        s.bind(("127.0.0.1", p))
+        s.setblocking(False)
+        socks.append((p, s))
+    return socks
+
+
+def collect(socks, seconds):
+    frames, end = [], time.time() + seconds
+    while (left := end - time.time()) > 0:
+        ready, _, _ = select.select([s for _, s in socks], [], [], min(left, 0.2))
+        for p, s in socks:
+            if s in ready:
+                while True:
+                    try:
+                        pkt = s.recv(1024)
+                    except BlockingIOError:
+                        break
+                    r = parse_artnet(pkt)
+                    if r:
+                        frames.append((p, r[0], r[1]))
+    return frames
+
+
+# BK must not inherit the runner's error mode: with SEM_NOGPFAULTERRORBOX inherited, the start
+# crash 0xC0000409 left no WER dump and no WER event (runs 48444836149, 48452996108). Under cdb
+# BK stalled instead (run 48457232868), so the crash is caught by WER LocalDumps, not a debugger.
+CREATE_DEFAULT_ERROR_MODE = 0x04000000
+
+
+def launch(exe, show):
+    print(f"launch {exe} {show}", flush=True)
+    flags = CREATE_DEFAULT_ERROR_MODE if os.name == "nt" else 0
+    return subprocess.Popen([exe, os.path.abspath(show)], cwd=os.path.dirname(os.path.abspath(exe)),
+                            stdin=subprocess.DEVNULL, creationflags=flags)
+
+
+def wait_for_output(socks, proc, timeout=180):
+    end = time.time() + timeout
+    while time.time() < end:
+        if proc.poll() is not None:
+            raise SystemExit(f"BK exited with code {proc.returncode:#x} before sending DMX")
+        if collect(socks, 1.0):
+            return
+    raise SystemExit(f"BK sent no Art-Net within {timeout} s")
+
+
+def wait_stable(socks):
+    """Wait until no universe changes for QUIET s (at most STABLE_MAX s); -> seconds waited.
+    A step that never stands still (a chaser cuelist) just waits STABLE_MAX."""
+    start = time.time()
+    last, quiet_since = {}, time.time()
+    while time.time() - start < STABLE_MAX:
+        if not unchanged(last, collect(socks, 0.1)):
+            quiet_since = time.time()
+        elif time.time() - quiet_since >= QUIET:
+            break
+    return time.time() - start
+
+
+def record(exe, show, out):
+    with open(show, encoding="utf-8") as f:
+        steps = scenario(json.load(f))
+    socks = open_sockets()
+    osc = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    proc = launch(exe, show)
+    try:
+        wait_for_output(socks, proc)
+        collect(socks, 5.0)  # let the show finish loading
+        result = {}
+        wait_stable(socks)
+        for name, before, after, settle, rec in steps:
+            for cmd in before:
+                osc.sendto(osc_message(*cmd), OSC_ADDR)
+            if settle is None:
+                waited = wait_stable(socks)
+            else:
+                collect(socks, settle)
+                waited = settle
+            env = envelope(collect(socks, rec))
+            for cmd in after:
+                osc.sendto(osc_message(*cmd), OSC_ADDR)
+            wait_stable(socks)
+            lit = sum(1 for e in env.values() for v in e[1] if v)
+            print(f"{name}: settled {waited:.1f} s, recorded {rec:.1f} s, {len(env)} universes, "
+                  f"{lit} channels lit", flush=True)
+            if proc.poll() is not None:
+                raise SystemExit(f"BK exited with code {proc.returncode:#x} during '{name}'")
+            result[name] = env
+    finally:
+        proc.kill()
+        proc.wait()
+    with open(out, "w", encoding="utf-8") as f:
+        json.dump(result, f)
+    print(f"recorded {len(result)} steps to {out}")
+
+
+def bk_state(proc, label):
+    """Print whether BK still runs and its window titles (a dialog shows up as a title), and save
+    a screenshot to run/<label>.png, for the CI log and artifact."""
+    print(f"BK {'running' if proc.poll() is None else f'exited with code {proc.returncode:#x}'}", flush=True)
+    if os.name != "nt":
+        return
+    ps = ("Get-Process BlinderKitten -ErrorAction SilentlyContinue | Format-Table Id,Responding,MainWindowTitle -AutoSize; "
+          "Add-Type -AssemblyName System.Windows.Forms,System.Drawing; "
+          "$b=[System.Windows.Forms.Screen]::PrimaryScreen.Bounds; $bmp=New-Object System.Drawing.Bitmap $b.Width,$b.Height; "
+          "[System.Drawing.Graphics]::FromImage($bmp).CopyFromScreen($b.Location,[System.Drawing.Point]::Empty,$b.Size); "
+          f"$bmp.Save('run/{label}.png')")
+    subprocess.run(["powershell", "-NoProfile", "-Command", ps], check=True)
+
+
+def startup(exe, show, seconds, label):
+    """0 = no blink, 1 = blink to black before the first lit frame, 2 = BK sent no Art-Net at all
+    (no proof either way)."""
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    from startup_frames import summary
+    socks = open_sockets()
+    proc = launch(exe, show)
+    try:
+        frames = collect(socks, seconds)
+        bk_state(proc, label)
+    finally:
+        proc.kill()
+        proc.wait()
+    main_uni = [dmx for p, _, dmx in frames if p == PORTS[0]]
+    r = summary(main_uni)
+    print(r)
+    if not main_uni:
+        print(f"BK sent no Art-Net on {PORTS[0]} in {seconds} s")
+        return 2
+    return 1 if r["blink"] else 0
+
+
+def find(client, query, scope=None, address=None):
+    args = {"query": query, "limit": 200}
+    if scope:
+        args["scope"] = scope
+    items = client.call("organic_browse", args)["items"]
+    for it in items:
+        if address is None or it.get("address") == address:
+            return it
+    raise SystemExit(f"organic_browse found no {query!r} ({address}) in {[i.get('address') for i in items]}")
+
+
+def mcp_starts(exe, show, times):
+    """Start the patched BK with MCP enabled `times` times; each start must send DMX and answer
+    tools/list. A crash at start (0xC0000409, runs 48420898795 and 48435218028, 2 of 6 starts)
+    fails it, with the screenshot and the crash dump of that start."""
+    sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
+    import bk_mcp
+    socks = open_sockets()
+    for n in range(1, times + 1):
+        proc = launch(exe, show)
+        try:
+            wait_for_output(socks, proc)
+            with open(bk_mcp.default_token_file(), encoding="utf-8") as f:
+                tools = bk_mcp.Client(f.read().strip()).connect().tools()
+            print(f"start {n}/{times}: DMX and {len(tools)} MCP tools", flush=True)
+        except BaseException:
+            bk_state(proc, f"mcp-start-{n}")
+            raise
+        finally:
+            proc.kill()
+            proc.wait()
+    return 0
+
+
+def mcp_check(exe, show):
+    sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
+    import bk_mcp
+    socks = open_sockets()
+    proc = launch(exe, show)
+    try:
+        wait_for_output(socks, proc)
+        token_file = bk_mcp.default_token_file()
+        end = time.time() + 30
+        while not os.path.exists(token_file) and time.time() < end:
+            time.sleep(0.5)
+        with open(token_file, encoding="utf-8") as f:
+            client = bk_mcp.Client(f.read().strip()).connect()
+        tools = client.tools()
+        print(f"{len(tools)} tools: {', '.join(tools)}")
+        missing = {"organic_browse", "organic_create", "organic_remove", "organic_set_value", "bk_configure", "bk_save"} - set(tools)
+        if missing:
+            raise SystemExit(f"missing tools: {sorted(missing)}")
+        manager = find(client, "Effect", address="/effect")
+        types = client.call("organic_types", {"handle": manager["handle"]})
+        print("effect types:", json.dumps(types)[:300])
+        type_name = (types.get("types") or [{}])[0].get("type", "Effect")
+        manager = client.call("organic_inspect", {"handle": manager["handle"]})
+        created = client.call("organic_create", {"handle": manager["handle"], "revision": manager["revision"],
+                                                 "type": type_name, "name": "MCP regress"})
+        print("created", created.get("address"), created.get("name"))
+        found = find(client, "MCP regress", scope=manager["handle"])
+        if found["handle"] != created["handle"]:
+            raise SystemExit("created effect not found under the effect manager")
+        client.call("organic_remove", {"handle": found["handle"], "revision": found["revision"]})
+        try:
+            find(client, "MCP regress", scope=manager["handle"])
+        except SystemExit:
+            print("removed again: OK")
+            return 0
+        raise SystemExit("effect still there after organic_remove")
+    except BaseException:
+        bk_state(proc, "mcp")
+        raise
+    finally:
+        proc.kill()
+        proc.wait()
+
+
+def main(argv):
+    cmd = argv[0] if argv else ""
+    if cmd == "settings":
+        with open(argv[1], "w", encoding="utf-8") as f:
+            f.write(settings_xml("--mcp" in argv))
+        return 0
+    if cmd == "record":
+        record(argv[1], argv[2], argv[3])
+        return 0
+    if cmd == "compare":
+        tol = int(argv[argv.index("--tol") + 1]) if "--tol" in argv else 4
+        with open(argv[1], encoding="utf-8") as f:
+            base = json.load(f)
+        with open(argv[2], encoding="utf-8") as f:
+            patched = json.load(f)
+        diffs = compare(base, patched, tol)
+        for d in diffs:
+            print("DIFF", d)
+        print(f"{len(base)} steps compared, {len(diffs)} differences")
+        return 1 if diffs else 0
+    if cmd == "startup":
+        return startup(argv[1], argv[2], float(argv[3]), argv[4] if len(argv) > 4 else "startup")
+    if cmd == "mcp-starts":
+        return mcp_starts(argv[1], argv[2], int(argv[3]))
+    if cmd == "mcp":
+        return mcp_check(argv[1], argv[2])
+    print(__doc__)
+    return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

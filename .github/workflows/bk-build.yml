@@ -1,0 +1,290 @@
+# Builds BlinderKitten 1.0.1b99 (the version on songs-snv) twice: unpatched (baseline) and with
+# our patches from bk-patch/: 0001 startup cuelist (#19), 0002 Stamp average colour (#20),
+# 0003 MCP server (#21); both builds get the upstream crash fixes bk-patch/fix-*. Then runs both with the real show on loopback and fails when the patched
+# build's DMX output differs from the baseline's (tools/test/bk_regress.py).
+# Only BlinderKitten.exe is replaced on the machine: the DLLs of the official 1.0.1b99 install stay.
+name: BlinderKitten build
+
+on:
+  push:
+    paths: ["bk-patch/**", ".github/workflows/bk-build.yml", "tools/test/bk_regress.py", "tools/bk_mcp.py"]
+  pull_request:
+    paths: ["bk-patch/**", ".github/workflows/bk-build.yml", "tools/test/bk_regress.py", "tools/bk_mcp.py"]
+  workflow_dispatch:
+    inputs:
+      artifacts_run:
+        description: "Run id whose build artifacts to test (skips the 50 min builds); empty = build"
+        required: false
+        default: ""
+
+env:
+  BK_TAG: 1.0.1b99
+  JUCE_SHA: d8b1e81eca9bd52a2f0e0783f687f991fa084a7f  # norbertrostaing/JUCE develop-local at 1.0.1b99
+
+jobs:
+  build:
+    if: ${{ github.event_name != 'workflow_dispatch' || inputs.artifacts_run == '' }}
+    runs-on: windows-2022
+    strategy:
+      matrix:
+        variant: [baseline, patched]
+    steps:
+      - name: Keep line endings as stored (the patch has CRLF hunks)
+        run: git config --global core.autocrlf false
+
+      - uses: actions/checkout@v4
+        with:
+          path: ours
+
+      - uses: actions/checkout@v4
+        with:
+          repository: norbertrostaing/BlinderKitten
+          ref: ${{ env.BK_TAG }}
+          submodules: recursive
+          path: bk
+
+      - uses: actions/checkout@v4
+        with:
+          repository: norbertrostaing/JUCE
+          ref: ${{ env.JUCE_SHA }}
+          path: bk/JUCE
+
+      - name: Link JUCE where the project also looks for it (..\..\..\JUCE)
+        shell: cmd
+        run: mklink /J JUCE bk\JUCE
+
+      # Crash fixes go into both builds, so the baseline is upstream without our features but
+      # without the upstream start crash either: fix-0001 DMXDevice started its send thread in
+      # the base constructor and crashed with _purecall/abort 0xC0000409 at start, about one start
+      # in four (dumps of run 48460370112, both builds).
+      - name: Apply crash fixes
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd bk
+          for p in ../ours/bk-patch/fix-*.patch; do
+            echo "applying $p"
+            git apply --check "$p"
+            git apply "$p"
+          done
+
+      - name: Apply patches
+        if: matrix.variant == 'patched'
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd bk
+          for p in ../ours/bk-patch/0*.patch; do
+            echo "applying $p"
+            git apply --check "$p"
+            git apply "$p"
+          done
+          git diff --stat
+          # patches for the juce_simpleweb submodule (MCP needs Response::closeConnection)
+          for p in ../ours/bk-patch/simpleweb-*.patch; do
+            echo "applying $p to Modules/juce_simpleweb"
+            git -C Modules/juce_simpleweb apply --check "../../$p"
+            git -C Modules/juce_simpleweb apply "../../$p"
+          done
+          git -C Modules/juce_simpleweb diff --stat
+
+      - uses: microsoft/setup-msbuild@v2
+
+      - name: Build
+        run: msbuild "bk/Builds/VisualStudio2022_CI/BlinderKitten.sln" /p:PreferredToolArchitecture=x64 /m /verbosity:minimal /p:Configuration=Release
+
+      - name: Check the exe
+        if: matrix.variant == 'patched'
+        shell: bash
+        run: |
+          set -euo pipefail
+          exe=bk/Binaries/CI/App/BlinderKitten.exe
+          ls -l "$exe"
+          grep -c "Startup cuelist ID" "$exe"
+          grep -c "Average colour" "$exe"
+          grep -c "bk_configure" "$exe"
+
+      - name: Hash the exe
+        shell: bash
+        run: sha256sum bk/Binaries/CI/App/BlinderKitten.exe | tee BlinderKitten.exe.sha256
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: BlinderKitten-${{ env.BK_TAG }}-${{ matrix.variant == 'patched' && 'newlevel' || 'baseline' }}
+          path: |
+            bk/Binaries/CI/App/BlinderKitten.exe
+            BlinderKitten.exe.sha256
+          if-no-files-found: error
+
+      - uses: actions/upload-artifact@v4
+        if: matrix.variant == 'patched'
+        with:
+          name: BlinderKitten-${{ env.BK_TAG }}-newlevel-pdb
+          path: bk/Builds/VisualStudio2022_CI/x64/Release/App/BlinderKitten.pdb
+          if-no-files-found: error
+
+  regress:
+    needs: build
+    if: ${{ !cancelled() && (needs.build.result == 'success' || (github.event_name == 'workflow_dispatch' && inputs.artifacts_run != '')) }}
+    runs-on: windows-2022
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      actions: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: BlinderKitten-${{ env.BK_TAG }}-baseline
+          path: run/baseline
+          run-id: ${{ inputs.artifacts_run || github.run_id }}
+          github-token: ${{ github.token }}
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: BlinderKitten-${{ env.BK_TAG }}-newlevel
+          path: run/patched
+          run-id: ${{ inputs.artifacts_run || github.run_id }}
+          github-token: ${{ github.token }}
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: BlinderKitten-${{ env.BK_TAG }}-newlevel-pdb
+          path: run/pdb
+          run-id: ${{ inputs.artifacts_run || github.run_id }}
+          github-token: ${{ github.token }}
+
+      - name: Keep a crash dump of BlinderKitten.exe (Windows Error Reporting LocalDumps)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $k = "HKLM:\SOFTWARE\Microsoft\Windows\Windows Error Reporting\LocalDumps\BlinderKitten.exe"
+          New-Item -Path $k -Force | Out-Null
+          New-Item -ItemType Directory -Force -Path "$env:GITHUB_WORKSPACE\run\dumps" | Out-Null
+          Set-ItemProperty -Path $k -Name DumpFolder -Value "$env:GITHUB_WORKSPACE\run\dumps" -Type ExpandString
+          Set-ItemProperty -Path $k -Name DumpType -Value 2 -Type DWord
+          foreach ($w in "HKLM:\SOFTWARE\Microsoft\Windows\Windows Error Reporting", "HKLM:\SOFTWARE\Policies\Microsoft\Windows\Windows Error Reporting") {
+            if (Test-Path $w) { Get-ItemProperty $w | Format-List Disabled, DontShowUI }
+          }
+          Set-ItemProperty -Path "HKLM:\SOFTWARE\Microsoft\Windows\Windows Error Reporting" -Name Disabled -Value 0 -Type DWord
+          Set-ItemProperty -Path "HKLM:\SOFTWARE\Microsoft\Windows\Windows Error Reporting" -Name DontShowUI -Value 1 -Type DWord
+          Set-Service WerSvc -StartupType Manual
+          Start-Service WerSvc
+          Get-Service WerSvc | Format-Table Name, Status, StartType
+
+      - name: Runtime DLLs of the official install, next to both exes
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh release download "bk-runtime-${BK_TAG}" -D run/dll
+          (cd run/dll && sha256sum -c SHA256SUMS)
+          mv run/dll/NewLevelChurch_claude_v4.olga run/NewLevelChurch_v4.olga
+          for v in baseline patched; do
+            mv run/$v/bk/Binaries/CI/App/BlinderKitten.exe run/$v/
+            cp run/dll/*.dll run/$v/
+          done
+          ls -l run/baseline run/patched
+
+      - name: Test shows (loopback copies of NewLevelChurch v4, from the same release, because *.olga is not committed)
+        id: shows
+        shell: bash
+        run: |
+          set -euo pipefail
+          python tools/test/mk_loopback.py run/NewLevelChurch_v4.olga run/show.olga
+          python tools/bk_startup.py run/show.olga run/show_startup.olga 10
+
+      - name: Record the baseline
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$APPDATA/BlinderKitten"
+          python tools/test/bk_regress.py settings "$APPDATA/BlinderKitten/BlinderKitten.settings"
+          python tools/test/bk_regress.py record run/baseline/BlinderKitten.exe run/show.olga run/baseline.json
+
+      - name: Record the patched build
+        shell: bash
+        run: |
+          set -euo pipefail
+          python tools/test/bk_regress.py settings "$APPDATA/BlinderKitten/BlinderKitten.settings" --mcp
+          python tools/test/bk_regress.py record run/patched/BlinderKitten.exe run/show.olga run/patched.json
+
+      - name: Same DMX output as the baseline
+        shell: bash
+        run: python tools/test/bk_regress.py compare run/baseline.json run/patched.json
+
+      - name: Startup cuelist, patched build does not blink (#19)
+        if: ${{ !cancelled() && steps.shows.outcome == 'success' }}
+        shell: bash
+        run: python tools/test/bk_regress.py startup run/patched/BlinderKitten.exe run/show_startup.olga 25 startup-patched
+
+      - name: Startup, baseline does blink (proves the check catches it)
+        if: ${{ !cancelled() && steps.shows.outcome == 'success' }}
+        shell: bash
+        run: |
+          set -uo pipefail
+          python tools/test/bk_regress.py settings "$APPDATA/BlinderKitten/BlinderKitten.settings"
+          rc=0
+          python tools/test/bk_regress.py startup run/baseline/BlinderKitten.exe run/show_startup.olga 25 startup-baseline || rc=$?
+          if [ "$rc" -ne 1 ]; then echo "expected a blink from the unpatched build, got exit $rc"; exit 1; fi
+
+      - name: Patched BK with MCP starts 10 times in a row (#21, crash 0xC0000409 at start)
+        if: ${{ !cancelled() && steps.shows.outcome == 'success' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          python tools/test/bk_regress.py settings "$APPDATA/BlinderKitten/BlinderKitten.settings" --mcp
+          python tools/test/bk_regress.py mcp-starts run/patched/BlinderKitten.exe run/show.olga 10
+
+      - name: MCP answers (#21)
+        if: ${{ !cancelled() && steps.shows.outcome == 'success' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          python tools/test/bk_regress.py settings "$APPDATA/BlinderKitten/BlinderKitten.settings" --mcp
+          python tools/test/bk_regress.py mcp run/patched/BlinderKitten.exe run/show.olga
+
+      - name: Screenshot (on failure)
+        if: failure()
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force run | Out-Null
+          Add-Type -AssemblyName System.Windows.Forms,System.Drawing
+          $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+          $bmp = New-Object System.Drawing.Bitmap $b.Width, $b.Height
+          [System.Drawing.Graphics]::FromImage($bmp).CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size)
+          $bmp.Save("run/screen.png")
+          Get-Process | Where-Object MainWindowTitle | Select-Object Name, MainWindowTitle | Format-Table -AutoSize
+
+      - name: Diagnostics (on failure)
+        if: failure()
+        shell: pwsh
+        run: |
+          Get-Process BlinderKitten -ErrorAction SilentlyContinue | Format-Table Id, Responding, MainWindowTitle -AutoSize
+          netstat -ano | Select-String ":4200[0-9] "
+          Get-WinEvent -FilterHashtable @{LogName = "Application"; Id = 1000, 1001, 1026} -MaxEvents 10 -ErrorAction SilentlyContinue |
+            Where-Object Message -Match "BlinderKitten" | Format-List TimeCreated, Id, Message
+          Get-ChildItem -Recurse "$env:APPDATA\BlinderKitten" -ErrorAction SilentlyContinue | Select-Object FullName, Length, LastWriteTime | Format-Table -AutoSize
+          Get-ChildItem run\dumps -ErrorAction SilentlyContinue | Format-Table Name, Length -AutoSize
+          $cdb = "${env:ProgramFiles(x86)}\Windows Kits\10\Debuggers\x64\cdb.exe"
+          if (-not (Test-Path $cdb)) { "no cdb at $cdb" }
+          foreach ($d in Get-ChildItem run\dumps -Filter *.dmp -ErrorAction SilentlyContinue) {
+            "==== $($d.Name)"
+            & $cdb -z $d.FullName -y "$env:GITHUB_WORKSPACE\run\pdb;srv*C:\symcache*https://msdl.microsoft.com/download/symbols" -i run\patched -c ".ecxr; kb 40; !analyze -v; q" | Select-Object -Last 150
+          }
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: regress-results
+          path: |
+            run/*.json
+            run/*.png
+            run/dumps/*
+          if-no-files-found: ignore
