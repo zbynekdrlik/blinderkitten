@@ -17,7 +17,8 @@ MCP reply alone.
 
 - Virtual button columns follow the fader columns: c1 BEAM SNV, c2 Parky, c3 LED BAR,
   c4 Sila led, c5 strobe, c6 speed. Put a new button in the column of what it controls.
-- Cuelists: 10 DEFAULT (startup, its cue task goes Farby), 11 Farby (cue 1 "DEFAULT svetlo modra"),
+- Cuelists: 10 DEFAULT (startup; its cue tasks go Farby 11 and the fader brightness cuelists
+  22 BEAM SNV, 23 Parky, 24 LED BAR; 1 Chvalici and 2 Pastor are people spots, not started), 11 Farby (cue 1 "DEFAULT svetlo modra"),
   24 LED BAR (LED bar background level, fader c3 = HTP), 42 Beam strobe, 62 PAR strobe,
   74 LED bar strobe (cue "LED BAR strobe", fixture 80-84 strobe 1.0).
 - Strobe = SOFTWARE strobe effects (owner wants the speed to change smoothly while the fader
@@ -52,7 +53,7 @@ MCP reply alone.
   ports each, firmware V1.9). Web UI only for a while after power-up, then closed: it is a JSON
   API — GET /json/artnet.txt|params.txt|network.txt, POST /json {"params.txt":{"refresh rate":44}}
   (post a whole section: an empty object resets it), POST /json/action {"reboot":1}. .222: DMX
-  refresh 44 (was 40), failsafe hold, Art-Net ports A0 B0 C2 D3; BK HLAVNE SVETLA / LED BAR 1-4 /
+  refresh 40 (44 stopped the fixtures responding, 2026-12-10: keep 40), failsafe hold, Art-Net ports A0 B0 C2 D3; BK HLAVNE SVETLA / LED BAR 1-4 /
   LED BAR 5-8 send Art-Net to 10.77.9.46 univ 0/2/3. DO NOT use BK sACN for several universes to one
   node until the CID patch is live: stock BK never writes its CID into the sACN packet (all streams
   CID 0), the node treated them as one source and dropped universe 3 (only one LED bar lit, #27).
