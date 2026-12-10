@@ -1,6 +1,6 @@
 # Builds BlinderKitten 1.0.1b99 (the version on songs-snv) twice: unpatched (baseline) and with
 # our patches from bk-patch/: 0001 startup cuelist (#19), 0002 Stamp average colour (#20),
-# 0003 MCP server (#21); both builds get the upstream crash fixes bk-patch/fix-*. Then runs both with the real show on loopback and fails when the patched
+# 0003 MCP server (#21); both builds get the upstream crash fixes bk-patch/fix-* and organicui-fix-*. Then runs both with the real show on loopback and fails when the patched
 # build's DMX output differs from the baseline's (tools/test/bk_regress.py).
 # Only BlinderKitten.exe is replaced on the machine: the DLLs of the official 1.0.1b99 install stay.
 name: BlinderKitten build
@@ -66,6 +66,13 @@ jobs:
             echo "applying $p"
             git apply --check "$p"
             git apply "$p"
+          done
+          # organicui-fix-0001: Parameter::referenceParameter was a raw pointer; the cuelist
+          # deletions at quit left it dangling and File > Quit crashed 0xc0000005 (run 48483847603).
+          for p in ../ours/bk-patch/organicui-fix-*.patch; do
+            echo "applying $p to Modules/juce_organicui"
+            git -C Modules/juce_organicui apply --check "../../$p"
+            git -C Modules/juce_organicui apply "../../$p"
           done
 
       - name: Apply patches
