@@ -68,7 +68,6 @@ MAPPINGS = (
     ("Red", "/color/channelTypes/red", "Red", 0.0),
     ("Green", "/color/channelTypes/green", "Green", 0.0),
     ("Blue", "/color/channelTypes/blue", "Blue", 0.0),
-    ("Intensity", "/dimmer/channelTypes/intensity", "Luma", 1.0, (0.0, 0.0)),
     ("White", "/color/channelTypes/white", "Luma", 0.0, (0.0, 0.0)),
     ("Amber", "/color/channelTypes/amber", "Luma", 0.0, (0.0, 0.0)),
     ("UV", "/color/channelTypes/uv", "Luma", 0.0, (0.0, 0.0)),

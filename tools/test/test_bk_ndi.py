@@ -48,7 +48,7 @@ def test_colour_follows_the_pixel_and_white_is_pulled_to_zero():
     st = bk_ndi.add_ndi(show())["stamp"]["items"][0]
     maps = {m["niceName"]: params(m) for m in st["containers"]["pixelMappings"]["items"]}
     assert maps["Red"]["/pixelValue"] == "Red" and maps["Red"]["/outputRange"] == [0.0, 1.0]
-    assert maps["Intensity"]["/baseValue"] == 1.0 and maps["Intensity"]["/outputRange"] == [0.0, 0.0]
+    assert "Intensity" not in maps  # owner 2026-12-10: NDI only colours, intensity stays on the faders
     assert maps["White"]["/baseValue"] == 0.0 and maps["White"]["/outputRange"] == [0.0, 0.0]
     assert all(m["/stampMode"] == "Attracted" for m in maps.values())
 
