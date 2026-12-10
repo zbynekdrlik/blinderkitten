@@ -53,7 +53,7 @@ MCP reply alone.
   ports each, firmware V1.9). Web UI only for a while after power-up, then closed: it is a JSON
   API — GET /json/artnet.txt|params.txt|network.txt, POST /json {"params.txt":{"refresh rate":44}}
   (post a whole section: an empty object resets it), POST /json/action {"reboot":1}. .222: DMX
-  refresh 40 (44 stopped the fixtures responding, 2026-12-10: keep 40), failsafe hold, Art-Net, one universe per port on both nodes (A0 B1 C2 D3); BK HLAVNE SVETLA / LED BAR 1-4 /
+  refresh 40 (2026-12-10: no lights at 44, back at 40 they came on; NOT proven to be the cause, the sACN rollback and a node reboot happened at the same time; retry 44 only with the owner watching), failsafe hold, Art-Net, one universe per port on both nodes (A0 B1 C2 D3); BK HLAVNE SVETLA / LED BAR 1-4 /
   LED BAR 5-8 send Art-Net to 10.77.9.46 univ 0/2/3. DO NOT use BK sACN for several universes to one
   node until the CID patch is live: stock BK never writes its CID into the sACN packet (all streams
   CID 0), the node treated them as one source and dropped universe 3 (only one LED bar lit, #27).
