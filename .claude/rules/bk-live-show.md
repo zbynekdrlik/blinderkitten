@@ -47,6 +47,8 @@ Cue 1 "DEFAULT svetlo modra" starts with BK.
 
 ## Gotchas
 
+- **Effects select groups** (owner 2026-12-11), not single fixtures, wherever possible; the groups are in
+  the room's order (10 PARKY hlinik = PAR 5-8 left to right). Column 2 = PARKY hlinik effects.
 - **Beam lamps.** Channel 16 "Lamp" of the beams defaults to 200 (lamp on); cuelist 9 "Lamp off" holds 103.
   A BK restart drops cuelist 9, so it strikes lamps that were just switched off. Check cuelist 9 before any
   restart and wait until the lamps are cold.
