@@ -15,8 +15,9 @@ MCP reply alone.
 
 ## Show map (NewLevelChurch_claude_v5.olga)
 
-- Virtual button columns follow the fader columns: c1 BEAM SNV, c2 Parky, c3 LED BAR,
-  c4 Sila led, c5 strobe, c6 speed. Put a new button in the column of what it controls.
+- Virtual button columns (page 1, owner 2026-12-11): c1 beam blink effects, c2 PARKY hlinik effects,
+  c3 LED BAR, c4 LED effects (Sila led), c5 beam movements, c7-c8 Farby scenes from the bottom (c7 r1 DEFAULT,
+  c8 r1 Haze), row 8 c1-c3 strobe.
 - Cuelists: 10 DEFAULT (startup; its cue tasks go Farby 11 and the fader brightness cuelists
   22 BEAM SNV, 23 Parky, 24 LED BAR; 1 Chvalici and 2 Pastor are people spots, not started), 11 Farby (cue 1 "DEFAULT svetlo modra"),
   24 LED BAR (LED bar background level, fader c3 = HTP), 42 Beam strobe, 62 PAR strobe,
