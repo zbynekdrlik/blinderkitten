@@ -47,6 +47,9 @@ Cue 1 "DEFAULT svetlo modra" starts with BK.
 
 ## Gotchas
 
+- **Effects in the fader's level** (owner rule 2026-12-11, column 2): intensity Relative + Curve Origin 1 +
+  drawn Hold curve (lit = fader level, unlit = 0). BK's "Chaser" curve type ignores the origin (adds on top), so
+  draw the steps instead. Fade in/out 0: effects start at once. Do not cycle tests while the owner tries them.
 - **`organic_duplicate` of an Effect renumbers the ORIGINAL** (2026-12-11: 201 CL Duha became 8, 208 CL PAR
   chase became 14; their buttons pointed at nothing). After a duplicate, read the IDs of both and set them back.
   A cuelist or group edited while it runs keeps its old selection until the next load: restart BK (lights off).
