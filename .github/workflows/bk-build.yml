@@ -293,6 +293,14 @@ jobs:
           python tools/test/bk_regress.py settings "$APPDATA/BlinderKitten/BlinderKitten.settings" --mcp
           python tools/test/bk_regress.py reload run/patched/BlinderKitten.exe run/show_restart.olga
 
+      - name: Effects tapped together run in phase (#31)
+        if: ${{ !cancelled() && steps.shows.outcome == 'success' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          python tools/test/bk_regress.py settings "$APPDATA/BlinderKitten/BlinderKitten.settings" --mcp
+          python tools/test/bk_regress.py phase run/patched/BlinderKitten.exe run/show.olga
+
       - name: Stamp button and sACN sources (#20, #27)
         if: ${{ !cancelled() && steps.shows.outcome == 'success' }}
         shell: bash

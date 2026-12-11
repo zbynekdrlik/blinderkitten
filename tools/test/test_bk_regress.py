@@ -200,3 +200,9 @@ def test_a_cuelist_that_never_stands_still_is_recorded_long():
     assert r.record_seconds(None, r.REC, r.STABLE_MAX + 0.1) == r.REC_MAX
     assert r.record_seconds(None, r.REC, 0.6) == r.REC
     assert r.record_seconds(1.3, 4.0, 1.3) == 4.0
+
+
+def test_phase_diff_wraps_around_the_cycle():
+    assert abs(r.phase_diff(0.95, 0.02) - 0.07) < 1e-9
+    assert abs(r.phase_diff(0.2, 0.7) - 0.5) < 1e-9
+    assert r.phase_diff(0.4, 0.4) == 0
