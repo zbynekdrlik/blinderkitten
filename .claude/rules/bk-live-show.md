@@ -48,6 +48,8 @@ Cue 1 "DEFAULT svetlo modra" starts with BK.
 
 ## Gotchas
 
+- **Fades** (owner 2026-12-11): strobes and fast effects have NO fade in/out; only slow gentle effects
+  (Duha, dychanie, vlna, movements) fade. Beam strobe = cuelist 42 on the beams' own strobe channel (shutters).
 - **Effects in the fader's level** (owner rule 2026-12-11, column 2): intensity Relative + Curve Origin 1 +
   drawn Hold curve (lit = fader level, unlit = 0). BK's "Chaser" curve type ignores the origin (adds on top), so
   draw the steps instead. Fade in/out 0: effects start at once. Do not cycle tests while the owner tries them.
