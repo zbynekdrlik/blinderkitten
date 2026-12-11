@@ -14,6 +14,7 @@ unpatched build and once with ours, then compare the two recordings.
     bk_regress.py go-tasks <in.olga> <out.olga> <cuelist> <first-last> [<first-last> ...]
     bk_regress.py restart <BlinderKitten.exe> <show.olga>
     bk_regress.py reload <BlinderKitten.exe> <show.olga>
+    bk_regress.py phase <BlinderKitten.exe> <show.olga>
     bk_regress.py features <BlinderKitten.exe> <show.olga>
     bk_regress.py thru <BlinderKitten.exe> <show.olga> <out.olga>
 
@@ -47,6 +48,9 @@ where the colour cuelist faded up from black after the start.
 reload opens the show again over the running one (a second BlinderKitten.exe hands its file to the
 running BK), also while the output is still held: no frame may be darker and the output must come
 back. Then it opens a damaged show and adds an output: BK must send again, not stay held.
+
+phase checks that effects follow the tap-tempo beat (#31): two effects are tapped together, started
+0.37 s apart, and must stand at the same point of their cycle ("Current Position").
 
 features checks bk-patch/0004 over MCP: a virtual button with the target type Stamp switches a stamp
 on and off (#20), and two sACN outputs to a host name arrive as two different E1.31 sources (#27).
@@ -143,6 +147,12 @@ def record_seconds(settle, rec, waited):
     """A cuelist that never stood still (settle None, waited STABLE_MAX) runs on its own: cuelist 43
     lights one random beam at a time and 1.5 s can miss a beam, so it gets the longest window."""
     return REC_MAX if settle is None and waited >= STABLE_MAX else rec
+
+
+def phase_diff(a, b):
+    """Distance of two cycle positions (0..1) on the circle: 0.95 and 0.02 are 0.07 apart."""
+    d = abs(a - b) % 1.0
+    return min(d, 1.0 - d)
 
 
 def unchanged(last, frames):
@@ -533,6 +543,51 @@ def reload_check(exe, show, settle=12.0):
         proc.wait()
 
 
+def phase_check(exe, show, ids=(202, 205), gap=0.37, tol=0.06):
+    """0 = two tapped effects started gap s apart run in phase (#31)."""
+    sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
+    import bk_mcp
+    socks = open_sockets()
+    proc = launch(exe, show)
+    try:
+        wait_for_output(socks, proc)
+        collect(socks, 5.0)
+        with open(bk_mcp.default_token_file(), encoding="utf-8") as f:
+            client = bk_mcp.Client(f.read().strip()).connect()
+        manager = find(client, "Effect", address="/effect")["handle"]
+        fx = {}
+        for it in client.call("organic_browse", {"scope": manager, "limit": 200})["items"]:
+            head = it["name"].split(" ")[0]
+            if head.isdigit() and int(head) in ids:
+                fx[int(head)] = it["handle"]
+        if sorted(fx) != sorted(ids):
+            raise SystemExit(f"effects {ids} not in the show: {sorted(fx)}")
+        for h in fx.values():
+            set_param(client, h, "Beat by cycles", 1.0)
+        trig = {i: children(client, h) for i, h in fx.items()}
+        for _ in range(4):  # 120 BPM
+            for i in ids:
+                client.call("organic_trigger", {"handle": trig[i]["Tap tempo"]["handle"]})
+            time.sleep(0.5)
+        client.call("organic_trigger", {"handle": trig[ids[0]]["Start"]["handle"]})
+        time.sleep(gap)
+        client.call("organic_trigger", {"handle": trig[ids[1]]["Start"]["handle"]})
+        time.sleep(0.3)
+        pos = [children(client, fx[i])["Current Position"]["value"] for i in ids]
+        speeds = [children(client, fx[i])["Speed"]["value"] for i in ids]
+        d = phase_diff(*pos)
+        print(f"PHASE: speeds {speeds}, positions {pos}, apart {d:.3f} (limit {tol})", flush=True)
+        if d > tol:
+            raise SystemExit("effects tapped together but started apart are out of phase")
+        return 0
+    except BaseException:
+        bk_state(proc, "phase")
+        raise
+    finally:
+        proc.kill()
+        proc.wait()
+
+
 def find(client, query, scope=None, address=None):
     args = {"query": query, "limit": 200}
     if scope:
@@ -785,6 +840,8 @@ def main(argv):
         return features_check(argv[1], argv[2])
     if cmd == "restart":
         return restart_check(argv[1], argv[2])
+    if cmd == "phase":
+        return phase_check(argv[1], argv[2])
     if cmd == "reload":
         return reload_check(argv[1], argv[2])
     if cmd == "quit":

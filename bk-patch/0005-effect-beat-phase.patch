@@ -1,0 +1,53 @@
+diff --git a/Source/Definitions/Effect/Effect.cpp b/Source/Definitions/Effect/Effect.cpp
+index a3ba98a..1eeb5f8 100644
+--- a/Source/Definitions/Effect/Effect.cpp
++++ b/Source/Definitions/Effect/Effect.cpp
+@@ -201,6 +201,12 @@ void Effect::start(float forcedFade) {
+ 		isOn = true;
+ 		isEffectOn->setValue(true);
+ 		totalElapsed = 0;
++		if (beatTapped && beatGridTS > 0 && beatGridMs > 0) {
++			// join the beat grid of the last tap: the cycle starts on a beat, like the effects already running
++			double beats = (Time::getMillisecondCounterHiRes() - beatGridTS) / beatGridMs;
++			double perCycle = jmax(1.0, (double)beatPerCycle->floatValue());
++			totalElapsed = fmod(beats, perCycle) / perCycle;
++		}
+ 		computeData();
+ 
+ 	}
+@@ -465,12 +471,20 @@ void Effect::tapTempo() {
+ 		delta = delta / tapTempoHistory.size();
+ 		double cpm = 60000. / delta;
+ 		speed->setValue(cpm);
++		// the cycle restarts on the tap, so every tapped effect runs on the same beat (#31)
++		beatGridTS = now;
++		beatGridMs = delta / jmax(1.0f, beatPerCycle->floatValue());
++		beatTapped = true;
++		totalElapsed = 0;
+ 	}
+ 	else {
+ 		tapTempoHistory.clear();
+ 	}
+ }
+ 
++double Effect::beatGridTS = 0;
++double Effect::beatGridMs = 0;
++
+ void Effect::midiClockInterfaceChanged()
+ {
+ 	MIDIInterface* i = dynamic_cast<MIDIInterface*>(midiClockSyncInterface->targetContainer.get());
+diff --git a/Source/Definitions/Effect/Effect.h b/Source/Definitions/Effect/Effect.h
+index e0750d7..70d832a 100644
+--- a/Source/Definitions/Effect/Effect.h
++++ b/Source/Definitions/Effect/Effect.h
+@@ -76,6 +76,10 @@ public:
+     SpinLock isComputing;
+ 
+     double lastTapTempo;
++    // beat grid of the last counted tap (any effect): effects tapped together run in phase (#31)
++    static double beatGridTS; // ms, time of the last counted tap
++    static double beatGridMs; // ms, length of one beat
++    bool beatTapped = false;  // this effect follows the tap tempo
+     Array<double> tapTempoHistory;
+     Trigger* tapTempoBtn;
+     FloatParameter* beatPerCycle;

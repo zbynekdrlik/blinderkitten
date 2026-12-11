@@ -15,8 +15,9 @@ MCP reply alone.
 
 ## Show map (NewLevelChurch_claude_v5.olga)
 
-- Virtual button columns follow the fader columns: c1 BEAM SNV, c2 Parky, c3 LED BAR,
-  c4 Sila led, c5 strobe, c6 speed. Put a new button in the column of what it controls.
+- Virtual button columns (page 1, owner 2026-12-11): c1 beam blink effects, c2 PARKY hlinik effects,
+  c3 LED BAR, c4 LED effects (Sila led), c5 beam movements, c7-c8 Farby scenes from the bottom (c7 r1 DEFAULT,
+  c8 r1 Haze), row 8 c1-c3 strobe.
 - Cuelists: 10 DEFAULT (startup; its cue tasks go Farby 11 and the fader brightness cuelists
   22 BEAM SNV, 23 Parky, 24 LED BAR; 1 Chvalici and 2 Pastor are people spots, not started), 11 Farby (cue 1 "DEFAULT svetlo modra"),
   24 LED BAR (LED bar background level, fader c3 = HTP), 42 Beam strobe, 62 PAR strobe,
@@ -47,6 +48,16 @@ Cue 1 "DEFAULT svetlo modra" starts with BK.
 
 ## Gotchas
 
+- **Fades** (owner 2026-12-11): strobes and fast effects have NO fade in/out; only slow gentle effects
+  (Duha, dychanie, vlna, movements) fade. Beam strobe = cuelist 42 on the beams' own strobe channel (shutters).
+- **Effects in the fader's level** (owner rule 2026-12-11, column 2): intensity Relative + Curve Origin 1 +
+  drawn Hold curve (lit = fader level, unlit = 0). BK's "Chaser" curve type ignores the origin (adds on top), so
+  draw the steps instead. Fade in/out 0: effects start at once. Do not cycle tests while the owner tries them.
+- **`organic_duplicate` of an Effect renumbers the ORIGINAL** (2026-12-11: 201 CL Duha became 8, 208 CL PAR
+  chase became 14; their buttons pointed at nothing). After a duplicate, read the IDs of both and set them back.
+  A cuelist or group edited while it runs keeps its old selection until the next load: restart BK (lights off).
+- **Effects select groups** (owner 2026-12-11), not single fixtures, wherever possible; the groups are in
+  the room's order (10 PARKY hlinik = PAR 5-8 left to right). Column 2 = PARKY hlinik effects.
 - **Beam lamps.** Channel 16 "Lamp" of the beams defaults to 200 (lamp on); cuelist 9 "Lamp off" holds 103.
   A BK restart drops cuelist 9, so it strikes lamps that were just switched off. Check cuelist 9 before any
   restart and wait until the lamps are cold.

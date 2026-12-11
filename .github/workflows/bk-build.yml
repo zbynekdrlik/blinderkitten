@@ -1,6 +1,6 @@
 # Builds BlinderKitten 1.0.1b99 (the version on songs-snv) twice: unpatched (baseline) and with
 # our patches from bk-patch/: 0001 startup cuelist (#19), 0002 Stamp average colour (#20),
-# 0003 MCP server (#21), 0004 no blackout on a restart (#19), Stamp button + smoothing (#20), sACN host name + CID (#27); both builds get the upstream crash fixes bk-patch/fix-* and organicui-fix-*. Then runs both with the real show on loopback and fails when the patched
+# 0003 MCP server (#21), 0004 no blackout on a restart (#19), Stamp button + smoothing (#20), sACN host name + CID (#27), 0005 effects follow the tap-tempo beat (#31); both builds get the upstream crash fixes bk-patch/fix-* and organicui-fix-*. Then runs both with the real show on loopback and fails when the patched
 # build's DMX output differs from the baseline's (tools/test/bk_regress.py).
 # Only BlinderKitten.exe is replaced on the machine: the DLLs of the official 1.0.1b99 install stay.
 name: BlinderKitten build
@@ -292,6 +292,14 @@ jobs:
           set -euo pipefail
           python tools/test/bk_regress.py settings "$APPDATA/BlinderKitten/BlinderKitten.settings" --mcp
           python tools/test/bk_regress.py reload run/patched/BlinderKitten.exe run/show_restart.olga
+
+      - name: Effects tapped together run in phase (#31)
+        if: ${{ !cancelled() && steps.shows.outcome == 'success' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          python tools/test/bk_regress.py settings "$APPDATA/BlinderKitten/BlinderKitten.settings" --mcp
+          python tools/test/bk_regress.py phase run/patched/BlinderKitten.exe run/show.olga
 
       - name: Stamp button and sACN sources (#20, #27)
         if: ${{ !cancelled() && steps.shows.outcome == 'success' }}
