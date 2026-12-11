@@ -47,6 +47,9 @@ Cue 1 "DEFAULT svetlo modra" starts with BK.
 
 ## Gotchas
 
+- **`organic_duplicate` of an Effect renumbers the ORIGINAL** (2026-12-11: 201 CL Duha became 8, 208 CL PAR
+  chase became 14; their buttons pointed at nothing). After a duplicate, read the IDs of both and set them back.
+  A cuelist or group edited while it runs keeps its old selection until the next load: restart BK (lights off).
 - **Effects select groups** (owner 2026-12-11), not single fixtures, wherever possible; the groups are in
   the room's order (10 PARKY hlinik = PAR 5-8 left to right). Column 2 = PARKY hlinik effects.
 - **Beam lamps.** Channel 16 "Lamp" of the beams defaults to 200 (lamp on); cuelist 9 "Lamp off" holds 103.
