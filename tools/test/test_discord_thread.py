@@ -68,3 +68,25 @@ def test_react_never_lets_the_emoji_leave_the_thread(monkeypatch):
     dt.cmd_react("t", dt.THREAD_ID, "123", "x/../../../guilds/1")
     assert seen[0].startswith(f"/channels/{dt.THREAD_ID}/messages/123/reactions/")
     assert "/../" not in seen[0] and seen[0].endswith("/@me")
+
+
+def test_a_tag_edited_into_an_already_read_message_is_still_reported(tmp_path, monkeypatch):
+    """#33: Erik posted without the tag, the watcher read it, then he edited the tag in."""
+    bot = dt.BOT_ID
+    monkeypatch.setattr(dt, "STATE", tmp_path / "discord-last-id")
+    monkeypatch.setattr(dt, "REPORTED", tmp_path / "discord-reported-mentions", raising=False)
+    old_tag = {"id": "5", "author": {"id": "1"}, "content": f"<@{bot}> stara"}
+    plain = {"id": "9", "author": {"id": "1"}, "content": "pozri adresy"}
+    pages = [[old_tag, plain]]
+    monkeypatch.setattr(dt, "request", lambda method, path, token, body=None: pages[-1])
+    dt.write_last_id("9")
+    dt.cmd_read("t", dt.THREAD_ID, False, mentions_only=True)  # first run: nothing new, old tag not re-fired
+    edited = dict(plain, content=f"<@{bot}> pozri adresy", edited_timestamp="2026-12-12T13:20:16")
+    pages.append([old_tag, edited])
+    shown = []
+    monkeypatch.setattr(dt, "format_message", lambda m: shown.append(m["id"]) or m["id"])
+    dt.cmd_read("t", dt.THREAD_ID, False, mentions_only=True)
+    assert shown == ["9"]
+    shown.clear()
+    dt.cmd_read("t", dt.THREAD_ID, False, mentions_only=True)
+    assert shown == []  # reported exactly once
