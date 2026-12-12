@@ -42,6 +42,7 @@ BOT_ID = "1572692720793813114"  # the shared bot (airuleset#1368 / #1377)
 API = "https://discord.com/api/v10"
 USER_AGENT = "DiscordBot (blinderkitten, 1)"
 STATE = Path(os.environ.get("XDG_STATE_HOME", Path.home() / ".local" / "state")) / "blinderkitten" / "discord-last-id"
+REPORTED = STATE.with_name("discord-reported-mentions")  # tags already reported by --mentions-only (#33)
 MAX_LEN = 2000  # Discord's message limit
 
 
@@ -94,6 +95,36 @@ def write_last_id(msg_id: str) -> None:
     tmp.replace(STATE)
 
 
+def read_reported() -> set[str] | None:
+    """The ids of tags already reported; None before the first --mentions-only run."""
+    try:
+        return set(REPORTED.read_text().split())
+    except FileNotFoundError:
+        return None
+
+
+def write_reported(ids: set[str]) -> None:
+    REPORTED.parent.mkdir(parents=True, exist_ok=True)
+    keep = sorted(ids, key=int)[-500:]
+    tmp = REPORTED.with_suffix(".tmp")
+    tmp.write_text("\n".join(keep) + "\n")
+    tmp.replace(REPORTED)
+
+
+def new_mentions(msgs: list[dict], last_id: str | None, reported: set[str] | None) -> tuple[list[dict], set[str]]:
+    """Tags of the bot not reported yet, oldest first, and the updated reported set.
+
+    A tag can be edited into a message that was already read without one (#33), so the
+    window is re-checked every poll and each tag is reported once by its id. The first run
+    (no reported set yet) treats the tags at or before the last seen id as already handled.
+    """
+    tags = [m for m in sorted(msgs, key=lambda m: int(m["id"])) if mentions_bot(m)]
+    if reported is None:
+        reported = {m["id"] for m in tags if last_id is not None and int(m["id"]) <= int(last_id)}
+    fresh = [m for m in tags if m["id"] not in reported]
+    return fresh, reported | {m["id"] for m in fresh}
+
+
 def format_message(m: dict) -> str:
     author = (m.get("author") or {}).get("global_name") or (m.get("author") or {}).get("username", "?")
     ref = (m.get("message_reference") or {}).get("message_id")
@@ -135,16 +166,21 @@ def post_body(text: str, reply: str | None) -> dict:
 
 def cmd_read(token: str, channel: str, all_: bool, mentions_only: bool = False) -> int:
     check_channel(channel)
-    after = None if all_ else read_last_id()
+    after = None if all_ or mentions_only else read_last_id()
     path = f"/channels/{channel}/messages?limit=100" + (f"&after={after}" if after else "")
     msgs = request("GET", path, token)
     if not isinstance(msgs, list):
         raise DiscordError(f"unexpected answer: {str(msgs)[:200]}")
     msgs.sort(key=lambda m: int(m["id"]))
-    shown = [m for m in msgs if mentions_bot(m)] if mentions_only else msgs
+    if mentions_only:
+        shown, reported = new_mentions(msgs, read_last_id(), read_reported())
+    else:
+        shown = msgs
     for m in shown:
         print(format_message(m))
         print("---")
+    if mentions_only:
+        write_reported(reported)
     if msgs:
         write_last_id(msgs[-1]["id"])
     print(f"{len(msgs)} message(s), {len(shown)} shown; last seen id {read_last_id()}", file=sys.stderr)
