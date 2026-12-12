@@ -56,6 +56,10 @@ Cue 1 "DEFAULT svetlo modra" starts with BK.
 - **`organic_duplicate` of an Effect renumbers the ORIGINAL** (2026-12-11: 201 CL Duha became 8, 208 CL PAR
   chase became 14; their buttons pointed at nothing). After a duplicate, read the IDs of both and set them back.
   A cuelist or group edited while it runs keeps its old selection until the next load: restart BK (lights off).
+- **ID ranges** (owner 2026-12-12): no 200+ block for Claude's objects. Use the next free ID in the operators' range:
+  effects 1-30 = movements (speed fader p1 c6 holds an Effect Speed action per ID), 31-40 PARs, 41-60 LED bars,
+  61-66 beam tempo effects, 67-69 strobes (strobe fader c5), 70-72 mapping. Tap tempo must not drive movements;
+  "Beat by cycles" cannot be 0 (min 1), so keep movements out of every tap action. Details: #34.
 - **Effects select groups** (owner 2026-12-11), not single fixtures, wherever possible; the groups are in
   the room's order (10 PARKY hlinik = PAR 5-8 left to right). Column 2 = PARKY hlinik effects.
 - **Beam lamps.** Channel 16 "Lamp" of the beams defaults to 200 (lamp on); cuelist 9 "Lamp off" holds 103.
