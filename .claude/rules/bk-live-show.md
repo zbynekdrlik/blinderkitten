@@ -77,6 +77,8 @@ Cue 1 "DEFAULT svetlo modra" starts with BK.
 - **Effects select groups** (owner 2026-12-11), not single fixtures, wherever possible; the groups are in
   the room's order. PARs were re-hung 2026-12-13 (owner confirmed each with the MAP effect): 10 PARKY hlinik
   (the gate) = PAR 7-10, 17 PARKY hore = PAR 5-6, 18 PARKY dole = PAR 11-12, all left to right.
+  PAR effects 31-38 select group 10, except 33 ping-pong: one row per PAR with its own drawn curve, so its
+  rows name fixtures 66-69. After a re-hang, fix 33's rows by hand (`claude_work\fix33.py`).
   Column 2 = PARKY hlinik effects. Effect 70 "MAP parky hlinik" = one-by-one intensity chase to show a
   group's order: retarget it with `claude_work\map_group.py <group> <count>` (live, no restart). A group
   edit itself needs a BK restart (`set_groups.py` offline, after `bk_save`).
