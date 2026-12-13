@@ -12,6 +12,8 @@ BK UI (fleet `Move` drag / `Click` on songs-snv) and read the result: cuelist/ef
 levels, and the DMX on BK's sACN viz copy (`127.0.0.1:5568`, passive, universes 1-4). Return
 everything to the state found (faders, on/off) afterwards. Never report a show change from the
 MCP reply alone.
+A plain fleet `Click` does not fire a BK virtual button (neither ours nor the operators'); press it with
+`Click action=down` then `Click action=up` at the same point (2026-12-13, #35).
 
 ## Machines and people (owner 2026-12-13)
 
@@ -25,7 +27,8 @@ MCP reply alone.
 ## Show map (NewLevelChurch_claude_v5.olga)
 
 - Virtual button columns (page 1, owner 2026-12-11): c1 beam blink effects, c2 PARKY hlinik effects,
-  c3 LED BAR, c4 LED effects (Sila led), c5 beam movements, c7-c8 Farby scenes from the bottom (c7 r1 DEFAULT,
+  c3 LED BAR, c4 LED effects (Sila led), c5 beam movements, c6 r1-r4 concert beam movements (#35: 14 circle sin,
+  16 circle sym dim, 17 osmicka, 18 tilt wave on group 6, speed fader max 40), c7-c8 Farby scenes from the bottom (c7 r1 DEFAULT,
   c8 r1 Haze), row 8 c1-c3 strobe.
 - Cuelists: 10 DEFAULT (startup; its cue tasks go Farby 11 and the fader brightness cuelists
   22 BEAM SNV, 23 Parky, 24 LED BAR; 1 Chvalici and 2 Pastor are people spots, not started), 11 Farby (cue 1 "DEFAULT svetlo modra"),
