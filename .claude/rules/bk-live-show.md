@@ -13,6 +13,15 @@ levels, and the DMX on BK's sACN viz copy (`127.0.0.1:5568`, passive, universes 
 everything to the state found (faders, on/off) afterwards. Never report a show change from the
 MCP reply alone.
 
+## Machines and people (owner 2026-12-13)
+
+- **songs-snv** = Spisska Nova Ves (our church). Lighting operators Matej and Lilien.
+  Show: `NewLevelChurch_claude_v5.olga`.
+- **resolume-pp** (fleet `win-resolume-pp`, notebook) = Poprad, the second city. Lighting operator Erik.
+  It runs its own BlinderKitten with its own show.
+- A request from Erik means his BK on resolume-pp. A request tied to an event project we built
+  (e.g. the Poprad Christmas concert) means that project. When unsure which machine/show, ask him.
+
 ## Show map (NewLevelChurch_claude_v5.olga)
 
 - Virtual button columns (page 1, owner 2026-12-11): c1 beam blink effects, c2 PARKY hlinik effects,
