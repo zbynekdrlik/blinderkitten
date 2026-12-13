@@ -152,13 +152,17 @@ def since_last_bot(msgs: list[dict]) -> list[dict]:
     return msgs[last + 1 :]
 
 
-def post_body(text: str, reply: str | None) -> dict:
-    """The POST body: never pings anyone (allowed_mentions empty)."""
+def post_body(text: str, reply: str | None, ping: str | None = None) -> dict:
+    """The POST body: pings nobody, or only the one user id in `ping` (owner asked to tag someone)."""
     if not text.strip():
         raise DiscordError("refused: empty message")
     if len(text) > MAX_LEN:
         raise DiscordError(f"refused: {len(text)} characters, Discord allows {MAX_LEN}")
     body: dict = {"content": text, "allowed_mentions": {"parse": []}}
+    if ping is not None:
+        uid = check_message_id(ping)
+        body["content"] = f"<@{uid}> {text}"
+        body["allowed_mentions"]["users"] = [uid]
     if reply is not None:
         body["message_reference"] = {"message_id": check_message_id(reply), "fail_if_not_exists": False}
     return body
@@ -200,11 +204,11 @@ def cmd_context(token: str, channel: str) -> int:
     return 0
 
 
-def cmd_post(token: str, channel: str, text: str, reply: str | None) -> int:
+def cmd_post(token: str, channel: str, text: str, reply: str | None, ping: str | None = None) -> int:
     check_channel(channel)
     if text == "-":
         text = sys.stdin.read()
-    m = request("POST", f"/channels/{channel}/messages", token, post_body(text, reply))
+    m = request("POST", f"/channels/{channel}/messages", token, post_body(text, reply, ping))
     print(f"posted {m['id']}")
     return 0
 
@@ -227,6 +231,7 @@ def main(argv: list[str] | None = None) -> int:
     w = sub.add_parser("post")
     w.add_argument("text")
     w.add_argument("--reply", help="message id to reply to")
+    w.add_argument("--ping", help="user id to tag and ping (only when the owner asks to tag someone)")
     sub.add_parser("context")
     a = sub.add_parser("react")
     a.add_argument("message_id")
@@ -243,7 +248,7 @@ def main(argv: list[str] | None = None) -> int:
             return cmd_context(token, args.channel)
         if args.cmd == "react":
             return cmd_react(token, args.channel, args.message_id, args.emoji)
-        return cmd_post(token, args.channel, args.text, args.reply)
+        return cmd_post(token, args.channel, args.text, args.reply, args.ping)
     except DiscordError as e:
         print(f"discord_thread: {e}", file=sys.stderr)
         return 1

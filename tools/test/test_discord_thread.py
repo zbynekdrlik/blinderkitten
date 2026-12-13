@@ -90,3 +90,11 @@ def test_a_tag_edited_into_an_already_read_message_is_still_reported(tmp_path, m
     shown.clear()
     dt.cmd_read("t", dt.THREAD_ID, False, mentions_only=True)
     assert shown == []  # reported exactly once
+
+
+def test_post_body_ping_tags_and_pings_only_that_one_user():
+    body = dt.post_body("ahoj", None, "1079342446019891260")
+    assert body["content"] == "<@1079342446019891260> ahoj"
+    assert body["allowed_mentions"] == {"parse": [], "users": ["1079342446019891260"]}
+    with pytest.raises(dt.DiscordError):
+        dt.post_body("ahoj", None, "everyone")
