@@ -26,7 +26,9 @@ A plain fleet `Click` does not fire a BK virtual button (neither ours nor the op
 
 ## Show map (NewLevelChurch_claude_v5.olga)
 
-- Virtual button columns (page 1, owner 2026-12-11): c1 beam blink effects, c2 PARKY hlinik effects,
+- Virtual button columns (page 1, owner 2026-12-11): c1 beam blink effects (concert set, SNV beams 21-24: r1 63 random, r2 61 parne-neparne,
+  r3 62 pulz, r4 64 vlnka L-R (2026-12-13; the concert's 8-beam rows 0,2,4,6 = phases 0-3/4), r6 65 random
+  zhasne, r7 66 flyout dopredu), c2 PARKY hlinik effects,
   c3 LED BAR, c4 LED effects (Sila led), c5 beam movements, c6 r1-r4 concert beam movements (#35: 14 circle sin,
   16 circle sym dim, 17 osmicka, 18 tilt wave on group 6, speed fader max 40), c7-c8 Farby scenes from the bottom (c7 r1 DEFAULT,
   c8 r1 Haze), row 8 c1-c3 strobe.
