@@ -34,6 +34,11 @@ A plain fleet `Click` does not fire a BK virtual button (neither ours nor the op
   c8 r1 Haze), row 8 c1-c3 strobe.
 - Cuelists: 10 DEFAULT (startup; its cue tasks go Farby 11 and the fader brightness cuelists
   22 BEAM SNV, 23 Parky, 24 LED BAR; 1 Chvalici and 2 Pastor are people spots, not started), 11 Farby (cue 1 "DEFAULT svetlo modra"),
+  2 Pastor (owner 2026-12-20): on a fader, also sets 17 PARKY hore = backlight 4500K (R 0.7, G 0.44, B 0, W 1
+  on the RGBW PARs, computed from typical LED flux, not measured) and runs on Layer 2, so it beats the
+  Farby scenes (Layer 1; higher layer = higher priority, SubFixtureChannel.cpp) while the fader is up.
+  A cue edited while its cuelist runs keeps old values: re-trigger the cue's own Actions > GO
+  (`claude_work\pastor_go.py`); the cuelist GO on its last cue loads no cue B (risk: it goes off).
   24 LED BAR (LED bar background level, fader c3 = HTP), 42 Beam strobe, 62 PAR strobe,
   74 LED bar strobe (cue "LED BAR strobe", fixture 80-84 strobe 1.0).
 - Strobe = SOFTWARE strobe effects (owner wants the speed to change smoothly while the fader
