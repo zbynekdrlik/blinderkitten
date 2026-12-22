@@ -1,9 +1,9 @@
 diff --git a/Source/Definitions/Effect/BeatGrid.h b/Source/Definitions/Effect/BeatGrid.h
 new file mode 100644
-index 0000000..921f38a
+index 0000000..694ecbc
 --- /dev/null
 +++ b/Source/Definitions/Effect/BeatGrid.h
-@@ -0,0 +1,121 @@
+@@ -0,0 +1,122 @@
 +/*
 +  The beat the operator taps, shared by all effects (#31, #36): time of beat 1 and length of a beat,
 +  fitted as a straight line through the last taps, which evens out the hand in tempo and phase.
@@ -88,7 +88,8 @@ index 0000000..921f38a
 +		if (step <= 0 || std::abs(duration / step - 1.0) > 0.01) return -1;
 +		double line = std::round((last - beatOne) / step);
 +		bool onLine = last > 0 && std::abs((last - beatOne) / step - line) < 0.1;
-+		if (onLine && now > last - 1 && now < last + 3 * step) aimed = beatOne + (line + 1) * step;
++		// later than 100 ms: a stall, or the chaser was off meanwhile; the lost steps are not made up in a burst
++		if (onLine && now > last - 1 && now < last + std::fmin(3 * step, 100.0)) aimed = beatOne + (line + 1) * step;
 +		else {
 +			// first step after a go or a tap: at most half a step sooner or later; 450: Cue::update()
 +			// starts the next step itself when one is 500 ms overdue

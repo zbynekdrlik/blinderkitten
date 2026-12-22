@@ -939,13 +939,13 @@ def glide_check(exe, show, ids=(202, 205), beats=4.0, beat=0.5, taps=9, tol=0.06
 def step_times(frames, channels=10, jump=5):
     """Times of the steps of a chaser. frames: [(time, dmx)] of one universe; a step changes many
     channels by more than jump at once. BK sends while it still computes, so a step can spread over two
-    frames: a change right after another one that moves none of the same channels is the rest of it."""
+    frames: a change within 40 ms of another one that moves none of the same channels is the rest of it."""
     out, before = [], set()
     for (_, a), (t, b) in itertools.pairwise(frames):
         moved = {i for i, (x, y) in enumerate(zip(a, b)) if abs(x - y) > jump}
         if len(moved) < channels:
             before = set()
-        elif before and not moved & before:
+        elif before and t - out[-1] < 0.04 and not moved & before:
             before |= moved
         else:
             out.append(t)
@@ -1010,9 +1010,13 @@ def chase_check(exe, show, per_tap, cuelist=78, tap_every=0.5, taps=9, late=0.06
         parts = [off[i * len(off) // 5:(i + 1) * len(off) // 5] or [9.0] for i in range(5)]
         print("CHASE: off the beat, in beats, for every fifth of the time: "
               + ", ".join(f"{min(p):+.2f}..{max(p):+.2f}" for p in parts), flush=True)
-        if abs(len(steps) - run / beat) > max(1, 0.05 * run / beat):  # two quick steps within one frame are not seen
+        long = beat > 2 * late
+        # two quick steps within one frame are not seen, so quick steps get 2 % (measured 0.3 %; the code that lost beat lines missed 4 %)
+        if abs(len(steps) - run / beat) > (1 if long else 0.02 * run / beat):
             raise SystemExit("the chaser does not make the tapped number of steps")
-        if beat > 2 * late and max(abs(x) for x in off) * beat > late:
+        if long and any(b - a < beat / 2 for a, b in itertools.pairwise(steps)):
+            raise SystemExit("a step is followed by another one at once")
+        if long and max(abs(x) for x in off) * beat > late:
             raise SystemExit("the steps are not on the tapped beat")
         return 0
     except BaseException:
