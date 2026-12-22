@@ -979,15 +979,21 @@ def chase_check(exe, show, per_tap, cuelist=78, tap_every=0.5, taps=9, late=0.06
             client.call("organic_trigger", {"handle": tap})
             tapped.append(time.perf_counter() - n * tap_every)
         beat = tap_every / per_tap  # one step
-        beat_one = sum(tapped) / len(tapped)
+        middle = sum(tapped) / len(tapped) + (taps - 1) / 2 * tap_every
         collect(socks, 2 * tap_every)
         frames, end = {}, time.perf_counter() + run
         while time.perf_counter() < end:
             for port, uni, dmx in collect(socks, 0.005):
                 frames.setdefault((port, uni), []).append((time.perf_counter(), dmx))
         steps = max((step_times(f) for f in frames.values()), key=len)
-        off = [((t - beat_one) / beat + 0.5) % 1.0 - 0.5 for t in steps]
         speed = children(client, options)["Speed"]["value"]
+        # The taps of this check are uneven by some ms, so the tempo BK takes from them is not exactly the
+        # intended one, and the steps are measured against the tempo BK took, from the middle of the taps on.
+        if abs(speed * beat / 60 - 1) > 0.005:
+            raise SystemExit(f"tapped {60 / beat:.1f} steps per minute, BK took {speed:.1f}")
+        beat = 60 / speed
+        lead = (taps - 1) / 2 * per_tap  # steps from the first tap to the middle one
+        off = [((t - middle) / beat + lead + 0.5) % 1.0 - 0.5 for t in steps]
         print(f"CHASE: {len(steps)} steps in {run:.0f} s, the tempo gives {run / beat:.0f}, speed {speed:.1f} per minute", flush=True)
         moving = {f"{p}/{u}": sum(h - lo > 5 for lo, h in zip(*e[:2]))
                   for (p, u), f in frames.items() for e in envelope([(p, u, d) for _, d in f]).values()}
