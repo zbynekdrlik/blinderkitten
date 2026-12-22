@@ -7,9 +7,9 @@ name: BlinderKitten build
 
 on:
   push:
-    paths: ["bk-patch/**", ".github/workflows/bk-build.yml", "tools/test/bk_regress.py", "tools/bk_mcp.py", "tools/bk_live.py"]
+    paths: ["bk-patch/**", ".github/workflows/bk-build.yml", "tools/test/bk_regress.py", "tools/test/unset_pointers.py", "tools/bk_mcp.py", "tools/bk_live.py"]
   pull_request:
-    paths: ["bk-patch/**", ".github/workflows/bk-build.yml", "tools/test/bk_regress.py", "tools/bk_mcp.py", "tools/bk_live.py"]
+    paths: ["bk-patch/**", ".github/workflows/bk-build.yml", "tools/test/bk_regress.py", "tools/test/unset_pointers.py", "tools/bk_mcp.py", "tools/bk_live.py"]
   workflow_dispatch:
     inputs:
       artifacts_run:
@@ -94,6 +94,9 @@ jobs:
             git apply "$p"
           done
           git diff --stat
+          # an item reads members its constructor has not set yet and uses freed objects: random crash
+          # when a show is opened over another one (run 51163905613, #39)
+          python ../ours/tools/test/unset_pointers.py Source
           # patches for the juce_simpleweb submodule (MCP needs Response::closeConnection)
           for p in ../ours/bk-patch/simpleweb-*.patch; do
             echo "applying $p to Modules/juce_simpleweb"
