@@ -1042,7 +1042,7 @@ def live_check(exe, show):
     result["fades"] = [params(cues[2]["containers"]["timing"]).get(a) for a in ("/htpInFade", "/htpOutFade", "/ltpFade")]
     for kind in ("effect", "stamp"):
         p = params(item_900(kind))
-        result[kind] = [p.get(a) for a in ("/name", "/size", "/fadeIn", "/fadeOut", "/autoStartStop")]
+        result[kind] = [p.get(a) for a in ("/name", "/size", "/fadeIn", "/fadeOut", "/autoStart_Stop")]
     result["layer"] = params(item_900("effect")).get("/layer")
     result["button"] = [params(b).get("/cueID") for b in saved["virtualButton"]["items"]
                           if params(b).get("/targetID") == 900]
