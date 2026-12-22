@@ -559,7 +559,7 @@ def midi_quit_check(exe, show, delays=(0.1, 0.2, 0.4, 0.8), timeout=60):
                 if proc.poll() is None:
                     proc.kill()
                     proc.wait()
-                for s in socks:
+                for _, s in socks:
                     s.close()
         if failed:
             raise SystemExit("BK does not close cleanly while pads are pressed: " + "; ".join(failed))
