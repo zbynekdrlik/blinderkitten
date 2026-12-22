@@ -1,0 +1,68 @@
+diff --git a/Source/BKEngine.cpp b/Source/BKEngine.cpp
+index 8346962b..4c438b12 100644
+--- a/Source/BKEngine.cpp
++++ b/Source/BKEngine.cpp
+@@ -369,6 +369,8 @@ BKEngine::~BKEngine()
+ 	// CVGroupManager::deleteInstance();
+ 
+ 	// Guider::deleteInstance();
++	// a pad pressed while BK closes must not reach the panels deleted below
++	MIDIInputDevice::closeAll();
+ 	Brain::getInstance()->stopThread(100);
+ 	Brain::getInstance()->clear();
+ 
+diff --git a/Source/Common/MIDI/MIDIDevice.cpp b/Source/Common/MIDI/MIDIDevice.cpp
+index a7788e2b..bbae4da8 100644
+--- a/Source/Common/MIDI/MIDIDevice.cpp
++++ b/Source/Common/MIDI/MIDIDevice.cpp
+@@ -55,6 +55,16 @@ void MIDIInputDevice::removeMIDIInputListener(MIDIInputListener * listener) {
+ 	}
+ }
+ 
++std::atomic<bool> MIDIInputDevice::allClosed { false };
++std::atomic<int> MIDIInputDevice::messagesInHandling { 0 };
++
++void MIDIInputDevice::closeAll()
++{
++	allClosed = true;
++	// a handler may itself wait for the message thread that calls this, so the wait has an end
++	for (int i = 0; i < 1000 && messagesInHandling > 0; i++) Thread::sleep(1);
++}
++
+ void MIDIInputDevice::handleIncomingMidiMessage(MidiInput * source, const MidiMessage & message)
+ {
+ 	if (source != device.get())
+@@ -63,6 +73,16 @@ void MIDIInputDevice::handleIncomingMidiMessage(MidiInput * source, const MidiMe
+ 		return;
+ 	}
+ 
++	struct Handling
++	{
++		Handling() { ++messagesInHandling; }
++		~Handling() { --messagesInHandling; }
++	} handling;
++
++	if (allClosed) return;
++	Engine* engine = Engine::mainEngine;
++	if (engine == nullptr || engine->isClearing || engine->isLoadingFile) return;
++
+ 	inputListeners.call(&MIDIInputListener::midiMessageReceived, message);
+ 
+ 	if (message.isNoteOn()) inputListeners.call(&MIDIInputListener::noteOnReceived, message.getChannel(), message.getNoteNumber(), message.getVelocity());
+diff --git a/Source/Common/MIDI/MIDIDevice.h b/Source/Common/MIDI/MIDIDevice.h
+index 5a0962c4..ce967aff 100644
+--- a/Source/Common/MIDI/MIDIDevice.h
++++ b/Source/Common/MIDI/MIDIDevice.h
+@@ -33,6 +33,12 @@ public:
+ 	~MIDIInputDevice();
+ 	std::unique_ptr<MidiInput> device;
+ 
++	// Quit: no MIDI message may reach the engine while its parts are being deleted. closeAll drops
++	// every later message and waits for one that is being handled in the MIDI thread.
++	static void closeAll();
++	static std::atomic<bool> allClosed;
++	static std::atomic<int> messagesInHandling;
++
+ 	// Inherited via MidiInputCallback
+ 	virtual void handleIncomingMidiMessage(MidiInput * source, const MidiMessage & message) override;
+ 
