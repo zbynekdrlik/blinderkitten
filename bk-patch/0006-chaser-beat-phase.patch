@@ -1,5 +1,5 @@
 diff --git a/Source/Definitions/Cuelist/Cuelist.cpp b/Source/Definitions/Cuelist/Cuelist.cpp
-index 7238d66..c8df52c 100644
+index 7238d66..ace365c 100644
 --- a/Source/Definitions/Cuelist/Cuelist.cpp
 +++ b/Source/Definitions/Cuelist/Cuelist.cpp
 @@ -22,6 +22,7 @@
@@ -19,7 +19,7 @@ index 7238d66..c8df52c 100644
  		Brain::getInstance()->pleaseUpdate(c);
  
  	}
-@@ -2078,23 +2079,22 @@ void Cuelist::timecodeUpdated(int tc) {
+@@ -2078,23 +2079,18 @@ void Cuelist::timecodeUpdated(int tc) {
  	}
  }
  
@@ -51,28 +51,33 @@ index 7238d66..c8df52c 100644
 +	beatTapped = true;
 +}
 +
-+// A step starts one brain loop late, and "now + duration" added that up: the chaser fell behind the
-+// music. After a tap the step ends on the next line of the beat grid, at most half a step sooner or later.
++// After a tap the steps end on the lines of the beat grid. "now + duration" added up the brain loop by
++// which every step starts late, and the chaser fell behind the music.
 +double Cuelist::chaserStepEnd(double now, double duration) {
-+	double gridStep = Effect::beatGrid.length() / chaserStepPerTap->floatValue();
-+	// the speed was changed by hand or by a multiplier: the chaser runs free
-+	if (!beatTapped || gridStep <= 0 || std::abs(duration / gridStep - 1.0) > 0.01) return now + duration;
-+	double left = (1.0 - Effect::beatGrid.position(now, 1.0 / chaserStepPerTap->floatValue())) * gridStep;
-+	// 450: Cue::update() starts the next step itself when one is 500 ms overdue
-+	if (left < jmin(0.5 * gridStep, 450.0)) left += gridStep;
-+	return now + left;
++	double end = beatTapped ? Effect::beatGrid.stepEnd(now, duration, 1.0 / chaserStepPerTap->floatValue(), chaserAimed) : -1;
++	// not tapped, or the speed was changed by hand or by a multiplier: the chaser runs free
++	return end > 0 ? end : now + duration;
 +}
 diff --git a/Source/Definitions/Cuelist/Cuelist.h b/Source/Definitions/Cuelist/Cuelist.h
-index 6bf2bd9..253fd11 100644
+index 6bf2bd9..e2c7c44 100644
 --- a/Source/Definitions/Cuelist/Cuelist.h
 +++ b/Source/Definitions/Cuelist/Cuelist.h
-@@ -76,8 +76,8 @@ public:
+@@ -9,6 +9,7 @@
+ */
+ 
+ #pragma once
++#include <atomic>
+ #include "JuceHeader.h"
+ #include "../Cue/Cue.h"
+ #include "../Cue/CueManager.h"
+@@ -76,8 +77,9 @@ public:
      int chaserIsGoingBackward = false;
      int chaserRemainingSteps = 0;
      void tapTempo();
 -    double lastTapTempo;
 -    Array<double> tapTempoHistory;
-+    bool beatTapped = false; // this chaser follows the beat the operator taps (#36)
++    std::atomic<bool> beatTapped{ false }; // this chaser follows the beat the operator taps (#36)
++    double chaserAimed = 0; // the beat grid line the running step ends on, ms
 +    double chaserStepEnd(double now, double duration);
  
      Trigger* goBtn;

@@ -1,9 +1,9 @@
 diff --git a/Source/Definitions/Effect/BeatGrid.h b/Source/Definitions/Effect/BeatGrid.h
 new file mode 100644
-index 00000000..c63b5775
+index 0000000..921f38a
 --- /dev/null
 +++ b/Source/Definitions/Effect/BeatGrid.h
-@@ -0,0 +1,99 @@
+@@ -0,0 +1,121 @@
 +/*
 +  The beat the operator taps, shared by all effects (#31, #36): time of beat 1 and length of a beat,
 +  fitted as a straight line through the last taps, which evens out the hand in tempo and phase.
@@ -76,6 +76,28 @@ index 00000000..c63b5775
 +		return p < 0 ? p + 1.0 : p;
 +	}
 +
++	/** When the step of a chaser that starts now ends (ms): on the next line of the grid.
++	    aimed = the line the running step was aimed at, updated here. A step is served up to one brain loop
++	    after its line, and that can be more than half a short step: counting on from the line, not from now,
++	    loses none. Returns -1 when the step length (ms) does not fit the tapped tempo. */
++	double stepEnd(double now, double duration, double beatsPerStep, double& aimed)
++	{
++		std::lock_guard<std::mutex> guard(lock);
++		double step = beatMs * beatsPerStep, last = aimed;
++		aimed = 0;
++		if (step <= 0 || std::abs(duration / step - 1.0) > 0.01) return -1;
++		double line = std::round((last - beatOne) / step);
++		bool onLine = last > 0 && std::abs((last - beatOne) / step - line) < 0.1;
++		if (onLine && now > last - 1 && now < last + 3 * step) aimed = beatOne + (line + 1) * step;
++		else {
++			// first step after a go or a tap: at most half a step sooner or later; 450: Cue::update()
++			// starts the next step itself when one is 500 ms overdue
++			aimed = beatOne + (std::floor((now - beatOne) / step) + 1) * step;
++			if (aimed - now < std::fmin(0.5 * step, 450.0)) aimed += step;
++		}
++		return aimed;
++	}
++
 +private:
 +	struct Tap { double time; int beat; };
 +
@@ -104,7 +126,7 @@ index 00000000..c63b5775
 +	double beatMs = 0;
 +};
 diff --git a/Source/Definitions/Effect/Effect.cpp b/Source/Definitions/Effect/Effect.cpp
-index a3ba98a6..dc93bb46 100644
+index a3ba98a..dc93bb4 100644
 --- a/Source/Definitions/Effect/Effect.cpp
 +++ b/Source/Definitions/Effect/Effect.cpp
 @@ -201,6 +201,8 @@ void Effect::start(float forcedFade) {
@@ -172,7 +194,7 @@ index a3ba98a6..dc93bb46 100644
  
  void Effect::midiClockInterfaceChanged()
 diff --git a/Source/Definitions/Effect/Effect.h b/Source/Definitions/Effect/Effect.h
-index e0750d7c..efaaec9b 100644
+index e0750d7..efaaec9 100644
 --- a/Source/Definitions/Effect/Effect.h
 +++ b/Source/Definitions/Effect/Effect.h
 @@ -10,6 +10,7 @@
