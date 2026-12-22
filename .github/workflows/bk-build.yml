@@ -6,7 +6,9 @@
 name: BlinderKitten build
 
 on:
+  # dev is built by its pull request; a second run of the same commit only had to be cancelled
   push:
+    branches: [main]
     paths: ["bk-patch/**", ".github/workflows/bk-build.yml", "tools/test/bk_regress.py", "tools/test/unset_pointers.py", "tools/bk_mcp.py", "tools/bk_live.py"]
   pull_request:
     paths: ["bk-patch/**", ".github/workflows/bk-build.yml", "tools/test/bk_regress.py", "tools/test/unset_pointers.py", "tools/bk_mcp.py", "tools/bk_live.py"]

@@ -149,4 +149,6 @@ Cue 1 "DEFAULT svetlo modra" starts with BK.
 - **Test without lights:** `claude_work\loop_start.ps1` opens a loopback copy of v5 in the BK of `bknew\`, `loop_test.py`
   checks Pastor and the tempo, `loop_stop.ps1` closes it and restores the settings (recent files).
   Drain the UDP sockets before measuring (old frames queue up); BK can send one step split over two frames.
-- A second launch of BlinderKitten.exe does not start a second BK: the running one reloads the show.
+- A second launch of BlinderKitten.exe does not start a second BK: the running one reloads the show. That
+  crashed BK and held the lights (#39: late messages, item members not set yet); fixed in the exe from 2026-12-23.
+- **Old shows** with effect IDs 201-211 are in `Documents\BlinderKitten\stare` (owner 2026-12-22, #37). Open v5.
