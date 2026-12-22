@@ -1,16 +1,17 @@
 diff --git a/Source/BKEngine.cpp b/Source/BKEngine.cpp
-index 4c438b1..d32dfbe 100644
+index 4c438b1..121061b 100644
 --- a/Source/BKEngine.cpp
 +++ b/Source/BKEngine.cpp
-@@ -9,6 +9,7 @@
+@@ -9,6 +9,8 @@
   */
  #include "BKEngine.h"
  #include "JuceHeader.h"
 +#include "Common/ShowAsync.h"
++#include "Definitions/RunningTask.h"
  
  
  // #include "Common/InputSystem/InputSystemManager.h"
-@@ -479,6 +480,12 @@ void BKEngine::clearInternal()
+@@ -479,6 +481,12 @@ void BKEngine::clearInternal()
  	Brain::getInstance()->clear();
  
  	Brain::getInstance()->isClearing = true;
@@ -23,7 +24,7 @@ index 4c438b1..d32dfbe 100644
  	VirtualFaderColManager::getInstance()->clear();
  	VirtualButtonManager::getInstance()->clear();
  	SelectionMasterManager::getInstance()->clear();
-@@ -515,6 +522,7 @@ void BKEngine::clearInternal()
+@@ -515,6 +523,7 @@ void BKEngine::clearInternal()
  	CarouselGridView::getInstance()->updateCells();
  	MapperGridView::getInstance()->updateCells();
  	Brain::getInstance()->isClearing = false;
