@@ -75,7 +75,8 @@ Cue 1 "DEFAULT svetlo modra" starts with BK.
 
 - **Fades** (owner 2026-12-11): strobes and fast effects have NO fade in/out; only slow gentle effects
   (Duha, dychanie, vlna, movements) fade. 2026-12-20 audit: 10/11/12/15 movements, 31 wave parky, 42 LED BAR Plavat
-  got Fade in 1 / out 1.5 (were 0). Left at 0 on purpose: strobes, chases, pulz, random, the *off* cuelists. Beam strobe = cuelist 42 on the beams' own strobe channel (shutters).
+  got Fade in 1 / out 1.5 (were 0). A fade that does nothing: the channel is "Snap" in its
+  fixture type (Spot and Wash intensity were, until 2026-12-22; beam pan/tilt still are). Left at 0 on purpose: strobes, chases, pulz, random, the *off* cuelists. Beam strobe = cuelist 42 on the beams' own strobe channel (shutters).
 - **Effects in the fader's level** (owner rule 2026-12-11, column 2): intensity Relative + Curve Origin 1 +
   drawn Hold curve (lit = fader level, unlit = 0). BK's "Chaser" curve type ignores the origin (adds on top), so
   draw the steps instead. Fade in/out 0: effects start at once. Do not cycle tests while the owner tries them.
@@ -141,4 +142,8 @@ Cue 1 "DEFAULT svetlo modra" starts with BK.
 - **Crash dumps:** songs-snv has no debugger. `claude_work\dump_first.py` / `dump_stack.py` read a dump with
   Windows' own dbghelp and the PDB of that exact build (CI artifact). The dump of a crash in the crash
   handler hides the first fault: `dump_first.py` finds it (#30).
+- **LED bar Master Dimmer** (#34, evaluated 2026-12-22): do not move the effects to it. Effects are Relative to the
+  LED BAR background in the same pixels; one master per bar would dim the background too.
+- **Test without lights:** `claude_work\loop_start.ps1` opens a loopback copy of v5 in the BK of `bknew\`, `loop_test.py`
+  checks Pastor and the tempo, `loop_stop.ps1` closes it and restores the settings (recent files).
 - A second launch of BlinderKitten.exe does not start a second BK: the running one reloads the show.
