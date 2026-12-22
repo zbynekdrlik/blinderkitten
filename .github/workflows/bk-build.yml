@@ -62,6 +62,8 @@ jobs:
       # without the upstream start crash either: fix-0001 DMXDevice started its send thread in
       # the base constructor and crashed with _purecall/abort 0xC0000409 at start, about one start
       # in four (dumps of run 48460370112, both builds).
+      # fix-0003: a message posted by a cuelist or cue ran after opening another show had deleted it,
+      # 0xc0000005 and a frozen output (stacks of run 51070200981, #39).
       - name: Apply crash fixes
         shell: bash
         run: |
