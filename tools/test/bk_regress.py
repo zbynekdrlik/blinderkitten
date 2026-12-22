@@ -16,6 +16,7 @@ unpatched build and once with ours, then compare the two recordings.
     bk_regress.py reload <BlinderKitten.exe> <show.olga>
     bk_regress.py phase <BlinderKitten.exe> <show.olga>
     bk_regress.py glide <BlinderKitten.exe> <show.olga>
+    bk_regress.py midi-quit <BlinderKitten.exe> <show.olga>
     bk_regress.py features <BlinderKitten.exe> <show.olga>
     bk_regress.py thru <BlinderKitten.exe> <show.olga> <out.olga>
 
@@ -55,6 +56,9 @@ phase checks that effects follow the tap-tempo beat (#31): two effects are tappe
 
 glide taps the tempo while two effects of 4 beats per cycle run: neither may jump or restart, and
 one cycle later both must stand on the tapped beat, the first tap being beat 1 (#36).
+
+midi-quit closes BK while pads of a virtual MIDI controller are pressed; BK must exit with code 0
+(#30: the MIDI thread used panels that the close had already deleted).
 
 features checks bk-patch/0004 over MCP: a virtual button with the target type Stamp switches a stamp
 on and off (#20), and two sACN outputs to a host name arrive as two different E1.31 sources (#27).
@@ -440,6 +444,115 @@ def quit_check(exe, show, label, timeout=60):
             proc.wait()
     print(f"BK exited with code {proc.returncode:#x} after the close request", flush=True)
     return 0 if proc.returncode == 0 else 1
+
+
+class VirtualMidi:
+    """A virtual MIDI input for BK, from the teVirtualMIDI driver that loopMIDI installs."""
+
+    def __init__(self, name):
+        import ctypes
+        self.ct = ctypes
+        self.dll = ctypes.WinDLL("teVirtualMIDI64.dll", use_last_error=True)
+        self.dll.virtualMIDICreatePortEx2.restype = ctypes.c_void_p
+        self.dll.virtualMIDICreatePortEx2.argtypes = [
+            ctypes.c_wchar_p, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_uint32, ctypes.c_uint32]
+        self.dll.virtualMIDISendData.argtypes = [ctypes.c_void_p, ctypes.c_char_p, ctypes.c_uint32]
+        self.dll.virtualMIDIGetProcesses.argtypes = [
+            ctypes.c_void_p, ctypes.POINTER(ctypes.c_uint64), ctypes.POINTER(ctypes.c_uint32)]
+        self.dll.virtualMIDIClosePort.argtypes = [ctypes.c_void_p]
+        self.port = self.dll.virtualMIDICreatePortEx2(name, None, None, 65535, 1)
+        if not self.port:
+            raise SystemExit(f"no virtual MIDI port: error {ctypes.get_last_error()}")
+        time.sleep(1.0)
+        self.id = self.interface_id(name)
+
+    def interface_id(self, name):
+        """The device id BK (JUCE) stores in a show: the device interface path, else the name."""
+        ct, mm = self.ct, self.ct.WinDLL("winmm")
+
+        class Caps(ct.Structure):
+            _fields_ = [("mid", ct.c_uint16), ("pid", ct.c_uint16), ("version", ct.c_uint32),
+                        ("name", ct.c_wchar * 32), ("support", ct.c_uint32)]
+        mm.midiInMessage.argtypes = [ct.c_void_p, ct.c_uint32, ct.c_void_p, ct.c_void_p]
+        for i in range(mm.midiInGetNumDevs()):
+            caps = Caps()
+            if mm.midiInGetDevCapsW(i, ct.byref(caps), ct.sizeof(caps)) or caps.name != name[:31]:
+                continue
+            path = ct.create_unicode_buffer(512)
+            if mm.midiInMessage(i, 0x080C, ct.addressof(path), ct.sizeof(path)) == 0 and path.value:
+                return path.value
+            return name
+        raise SystemExit(f"Windows does not list the MIDI input {name!r}")
+
+    def used_by(self, pid):
+        ids, size = (self.ct.c_uint64 * 32)(), self.ct.c_uint32(256)
+        if not self.dll.virtualMIDIGetProcesses(self.port, ids, self.ct.byref(size)):
+            raise SystemExit(f"virtualMIDIGetProcesses: error {self.ct.get_last_error()}")
+        return pid in ids[:size.value // 8]
+
+    def note(self, pitch, velocity):
+        self.dll.virtualMIDISendData(self.port, bytes([0x90, pitch, velocity]), 3)
+
+    def close(self):
+        self.dll.virtualMIDIClosePort(self.port)
+
+
+def midi_quit_check(exe, show, delays=(0.1, 0.2, 0.4, 0.8), timeout=60):
+    """0 = BK exits with code 0 although pads of the MIDI controller are pressed while it closes (#30)."""
+    sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
+    import bk_mcp
+    midi = VirtualMidi("BK CI pads")
+    try:
+        with open(show, encoding="utf-8") as f:
+            doc = json.load(f)
+        pads = [i for i in doc["interfaces"]["items"] if i.get("niceName") == "APC mini mkII SNV"]
+        if len(pads) != 1:
+            raise SystemExit("the APC mini interface is not in the show")
+        params = [p for p in pads[0]["parameters"] if p["controlAddress"] not in ("/enabled", "/device")]
+        pads[0]["parameters"] = params + [{"value": [midi.id, ""], "controlAddress": "/device"}]
+        midi_show = os.path.join(os.path.dirname(os.path.abspath(show)), "show_midi.olga")
+        with open(midi_show, "w", encoding="utf-8") as f:
+            json.dump(doc, f, ensure_ascii=False)
+        failed = []
+        for delay in delays:
+            socks = open_sockets()
+            proc = launch(exe, midi_show)
+            try:
+                wait_for_output(socks, proc)
+                collect(socks, 5.0)
+                if not midi.used_by(proc.pid):
+                    raise SystemExit("BK did not open the virtual MIDI input: the check proves nothing")
+                with open(bk_mcp.default_token_file(), encoding="utf-8") as f:
+                    client = bk_mcp.Client(f.read().strip()).connect()
+                client.call("bk_save", {"path": os.path.abspath(midi_show)})  # no "Save?" question
+                close_gently(proc)
+                time.sleep(delay)  # past the "changed since the last save" check of the close
+                sent, end = 0, time.time() + timeout
+                while proc.poll() is None and time.time() < end:
+                    for pitch in range(64):
+                        midi.note(pitch, 127)
+                        midi.note(pitch, 0)
+                        sent += 2
+                    time.sleep(0.001)
+                if proc.poll() is None:
+                    bk_state(proc, "midi-quit")
+                    failed.append(f"still running {timeout} s after the close (pads from {delay} s)")
+                else:
+                    print(f"MIDI QUIT: pads from {delay} s after the close, {sent} notes, "
+                          f"exit code {proc.returncode:#x}", flush=True)
+                    if proc.returncode:
+                        failed.append(f"exit code {proc.returncode:#x} (pads from {delay} s)")
+            finally:
+                if proc.poll() is None:
+                    proc.kill()
+                    proc.wait()
+                for s in socks:
+                    s.close()
+        if failed:
+            raise SystemExit("BK does not close cleanly while pads are pressed: " + "; ".join(failed))
+        return 0
+    finally:
+        midi.close()
 
 
 def restart_check(exe, show, settle=12.0):
@@ -919,6 +1032,8 @@ def main(argv):
         return restart_check(argv[1], argv[2])
     if cmd == "phase":
         return phase_check(argv[1], argv[2])
+    if cmd == "midi-quit":
+        return midi_quit_check(argv[1], argv[2])
     if cmd == "glide":
         return glide_check(argv[1], argv[2])
     if cmd == "reload":
