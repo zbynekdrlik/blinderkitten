@@ -147,7 +147,7 @@ jobs:
     needs: build
     if: ${{ !cancelled() && (needs.build.result == 'success' || (github.event_name == 'workflow_dispatch' && inputs.artifacts_run != '')) }}
     runs-on: windows-2022
-    timeout-minutes: 60
+    timeout-minutes: 90  # 30 min DMX comparison, 15 min of repeated opens (#39), the rest about 15 min
     permissions:
       contents: read
       actions: read
@@ -310,8 +310,8 @@ jobs:
         run: |
           set -euo pipefail
           python tools/test/bk_regress.py settings "$APPDATA/BlinderKitten/BlinderKitten.settings" --mcp
-          python tools/test/bk_regress.py reload-stress run/patched/BlinderKitten.exe run/show_restart.olga 20 0
-          python tools/test/bk_regress.py reload-stress run/patched/BlinderKitten.exe run/show_restart.olga 10 3
+          python tools/test/bk_regress.py reload-stress run/patched/BlinderKitten.exe run/show_restart.olga 6 20 0
+          python tools/test/bk_regress.py reload-stress run/patched/BlinderKitten.exe run/show_restart.olga 6 10 3
 
       - name: Effects tapped together run in phase (#31)
         if: ${{ !cancelled() && steps.shows.outcome == 'success' }}

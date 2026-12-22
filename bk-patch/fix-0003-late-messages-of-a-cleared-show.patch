@@ -1,5 +1,5 @@
 diff --git a/Source/BKEngine.cpp b/Source/BKEngine.cpp
-index 4c438b1..9184942 100644
+index 4c438b1..d32dfbe 100644
 --- a/Source/BKEngine.cpp
 +++ b/Source/BKEngine.cpp
 @@ -9,6 +9,7 @@
@@ -10,15 +10,20 @@ index 4c438b1..9184942 100644
  
  
  // #include "Common/InputSystem/InputSystemManager.h"
-@@ -479,6 +480,7 @@ void BKEngine::clearInternal()
+@@ -479,6 +480,12 @@ void BKEngine::clearInternal()
  	Brain::getInstance()->clear();
  
  	Brain::getInstance()->isClearing = true;
 +	ShowAsync::showCleared();
++	{
++		// delayed cue tasks point to the tasks deleted below
++		ScopedLock lock(Brain::getInstance()->usingTasksCollection);
++		Brain::getInstance()->runningTasks.clear();
++	}
  	VirtualFaderColManager::getInstance()->clear();
  	VirtualButtonManager::getInstance()->clear();
  	SelectionMasterManager::getInstance()->clear();
-@@ -515,6 +517,7 @@ void BKEngine::clearInternal()
+@@ -515,6 +522,7 @@ void BKEngine::clearInternal()
  	CarouselGridView::getInstance()->updateCells();
  	MapperGridView::getInstance()->updateCells();
  	Brain::getInstance()->isClearing = false;
@@ -28,10 +33,10 @@ index 4c438b1..9184942 100644
  	Brain::getInstance()->skipLoop = false;
 diff --git a/Source/Common/ShowAsync.h b/Source/Common/ShowAsync.h
 new file mode 100644
-index 0000000..ad56182
+index 0000000..826297b
 --- /dev/null
 +++ b/Source/Common/ShowAsync.h
-@@ -0,0 +1,33 @@
+@@ -0,0 +1,39 @@
 +/*
 +  ==============================================================================
 +
@@ -57,6 +62,12 @@ index 0000000..ad56182
 +    {
 +        const int posted = show;
 +        juce::MessageManager::callAsync([posted, fn = std::move(fn)]() { if (posted == show) fn(); });
++    }
++
++    static void callLater(int milliseconds, std::function<void()> fn)
++    {
++        const int posted = show;
++        juce::Timer::callAfterDelay(milliseconds, [posted, fn = std::move(fn)]() { if (posted == show) fn(); });
 +    }
 +
 +    // message thread, while a show is being deleted
@@ -388,6 +399,45 @@ index 1e68753..3934f43 100644
  					if (tester != nullptr) {
  						tester->channelItems[ad]->repaint();
  					}
+diff --git a/Source/Definitions/Interface/interfaces/midi/MIDIFeedback.cpp b/Source/Definitions/Interface/interfaces/midi/MIDIFeedback.cpp
+index 88ea54c..26be34e 100644
+--- a/Source/Definitions/Interface/interfaces/midi/MIDIFeedback.cpp
++++ b/Source/Definitions/Interface/interfaces/midi/MIDIFeedback.cpp
+@@ -14,6 +14,7 @@
+ #include "UI/VirtualButtons/VirtualButtonGrid.h"
+ #include "UI/VirtualFaders/VirtualFaderColGrid.h"
+ #include "MIDIFeedback.h"
++#include "Common/ShowAsync.h"
+ 
+ MIDIFeedback::MIDIFeedback() :
+     BaseItem("MIDI Feedback"),
+@@ -332,7 +333,7 @@ void MIDIFeedback::processFeedback(String address, var varValue, String origin,
+                 if (inter->TSLastReceived.contains(n) && inter->TSLastReceived.getReference(n) + 100 > now) 
+                 {
+                     inter->delayedValue.set(n, sendValue);
+-                    Timer::callAfterDelay(150, [this, n, sendChannel, sendPitch, sendValue, dev, logOutput](){
++                    ShowAsync::callLater(150, [this, n, sendChannel, sendPitch, sendValue, dev, logOutput](){
+                         if (inter->delayedValue.getReference(n) == sendValue) {
+                             inter->delayedValue.remove(n);
+                             if (logOutput) { LOG("send Note On chan " + String(sendChannel) + ", pitch " + String(sendPitch) + ", vel " + String(sendValue)); }
+@@ -356,7 +357,7 @@ void MIDIFeedback::processFeedback(String address, var varValue, String origin,
+                 if (inter->TSLastReceived.contains(n) && inter->TSLastReceived.getReference(n) + 100 > now)
+                 {
+                     inter->delayedValue.set(n, sendValue);
+-                    Timer::callAfterDelay(150, [this, n, sendChannel, sendPitch, sendValue, dev, logOutput]() {
++                    ShowAsync::callLater(150, [this, n, sendChannel, sendPitch, sendValue, dev, logOutput]() {
+                         if (inter->delayedValue.getReference(n) == sendValue) {
+                             inter->delayedValue.remove(n);
+                             if (logOutput) { LOG("send CC chan " + String(sendChannel) + ", number " + String(sendPitch) + ", val " + String(sendValue)); }
+@@ -381,7 +382,7 @@ void MIDIFeedback::processFeedback(String address, var varValue, String origin,
+                 if (inter->TSLastReceived.contains(n) && inter->TSLastReceived.getReference(n) + 100 > now)
+                 {
+                     inter->delayedValue.set(n, sendValue);
+-                    Timer::callAfterDelay(150, [this, n, sendChannel, sendPitch, sendValue, dev, logOutput]() {
++                    ShowAsync::callLater(150, [this, n, sendChannel, sendPitch, sendValue, dev, logOutput]() {
+                         if (inter->delayedValue.getReference(n) == sendValue) {
+                             inter->delayedValue.remove(n);
+                             if (logOutput) { LOG("send Pitch Wheel chan " + String(sendChannel) + ", val " + String(sendValue)); }
 diff --git a/Source/Definitions/Programmer/Programmer.cpp b/Source/Definitions/Programmer/Programmer.cpp
 index dac8695..304bd45 100644
 --- a/Source/Definitions/Programmer/Programmer.cpp
@@ -440,7 +490,7 @@ index eee7d49..f77dba2 100644
  				moved(value, origin, incrementIndex, isRelative);
  			});
 diff --git a/Source/UserInputManager.cpp b/Source/UserInputManager.cpp
-index 08825ac..2a3d923 100644
+index 08825ac..bda5307 100644
 --- a/Source/UserInputManager.cpp
 +++ b/Source/UserInputManager.cpp
 @@ -39,6 +39,7 @@
@@ -451,6 +501,15 @@ index 08825ac..2a3d923 100644
  
  
  juce_ImplementSingleton(UserInputManager);
+@@ -557,7 +558,7 @@ void UserInputManager::processMessage(const juce::OSCMessage& m, const juce::Str
+ 			float val = OSCHelpers::getFloatArg(m[0]);
+ 			if (encoderNum >= 0 && encoderNum < Encoders::getInstance()->encoders.size()) {
+ 				MessageManager::callAsync([encoderNum, val](){
+-					Encoders::getInstance()->encoders[encoderNum]->setValue(val);
++					if (encoderNum < Encoders::getInstance()->encoders.size()) Encoders::getInstance()->encoders[encoderNum]->setValue(val);
+ 				});
+ 			}
+ 		}
 @@ -730,7 +731,7 @@ void UserInputManager::encoderValueChanged(int index, float newValue, String ori
  void UserInputManager::changeChannelValue(ChannelType* c, float newValue)
  {

@@ -371,25 +371,29 @@ def record(exe, show, out):
         result = {}
         wait_stable(socks)
         for name, before, after, settle, rec in steps:
-            for cmd in before:
-                osc.sendto(osc_message(*cmd), OSC_ADDR)
-            if settle is None:
-                waited = wait_stable(socks)
-            else:
-                collect(socks, settle)
-                waited = settle
-            rec = record_seconds(settle, rec, waited)
-            frames = collect(socks, rec)
-            if settle is None and waited < STABLE_MAX and arrived_late(frames):
-                print(f"{name}: the look arrived only while recording, recorded again", flush=True)
+            for attempt in (1, 2):
+                for cmd in before:
+                    osc.sendto(osc_message(*cmd), OSC_ADDR)
+                if settle is None:
+                    waited = wait_stable(socks)
+                else:
+                    collect(socks, settle)
+                    waited = settle
+                rec_s = record_seconds(settle, rec, waited)
+                frames = collect(socks, rec_s)
+                # a build that is late every time is late in the second try too, and that one counts
+                if attempt == 2 or settle is not None or waited >= STABLE_MAX or not arrived_late(frames):
+                    break
+                print(f"{name}: the look arrived only while recording, the step runs again", flush=True)
+                for cmd in after:
+                    osc.sendto(osc_message(*cmd), OSC_ADDR)
                 wait_stable(socks)
-                frames = collect(socks, rec)
             env = envelope(frames)
             for cmd in after:
                 osc.sendto(osc_message(*cmd), OSC_ADDR)
             wait_stable(socks)
             lit = sum(1 for e in env.values() for v in e[1] if v)
-            print(f"{name}: settled {waited:.1f} s, recorded {rec:.1f} s, {len(env)} universes, "
+            print(f"{name}: settled {waited:.1f} s, recorded {rec_s:.1f} s, {len(env)} universes, "
                   f"{lit} channels lit", flush=True)
             if proc.poll() is not None:
                 raise SystemExit(f"BK exited with code {proc.returncode:#x} during '{name}'")
@@ -655,45 +659,77 @@ def busy(seconds=3600):
 RELOAD_GAPS = (0.5, 1.0, 2.0, 4.0, 0.0)  # s between two opens: into the load, the fades and the held output
 
 
-def reload_stress(exe, show, rounds, loaded):
-    """0 = BK sends again after every one of the rounds of opening the show over itself several times in a
-    row, with so many processes keeping the CPU busy."""
+def crash_files(since, *folders):
+    """Files BK's crash handler or Windows wrote in the folders after the time since. BK stays alive after a
+    crash (its crash window runs a message loop) and may even go on sending."""
+    found = []
+    for folder in folders:
+        for name in os.listdir(folder) if os.path.isdir(folder) else []:
+            path = os.path.join(folder, name)
+            if (name.startswith("crashlog") or name.endswith(".dmp")) and os.path.getmtime(path) >= since:
+                found.append(path)
+    return sorted(found)
+
+
+def reload_stress(exe, show, ports, rounds, loaded):
+    """0 = after every one of the rounds of opening the show over itself several times in a row, with so
+    many processes keeping the CPU busy, BK sends again on every port and has not crashed."""
     import multiprocessing
     socks = open_sockets()
+    folders = (os.path.dirname(os.path.abspath(show)), os.path.abspath("run/dumps"),
+               os.path.join(os.path.expanduser("~"), "Documents"))
+    since = time.time() - 1
     proc = launch(exe, show)
+    copies = []
     load = [multiprocessing.Process(target=busy, daemon=True) for _ in range(loaded)]
+
+    def failed(n, why):
+        for p in load:
+            if p.is_alive():
+                p.kill()
+        print(f"RELOAD ROUND {n}: {why}", flush=True)
+        bk_state(proc, "reload-stress")
+        if proc.poll() is None:
+            print_stacks(proc.pid)
+        return SystemExit(f"round {n}: {why}")
+
     try:
         wait_for_output(socks, proc)
-        look = {p for p, _, _ in collect(socks, 12.0)}
+        look = {p: dmx for p, _, dmx in collect(socks, 12.0)}
+        if not any(v for dmx in look.values() for v in dmx):
+            raise SystemExit("the settled look is all dark: nothing to check")
+        if len(look) != ports:
+            raise SystemExit(f"BK sends on {sorted(look)}, expected {ports} ports")
         for p in load:
             p.start()
         for n in range(1, rounds + 1):
             for gap in RELOAD_GAPS:
-                launch(exe, show).wait(120)
+                copies.append(launch(exe, show))
+                try:
+                    copies[-1].wait(120)  # exits by itself: the running BK opens the file
+                except subprocess.TimeoutExpired:
+                    raise failed(n, "the running BK does not take the show, the second copy stays open") from None
                 collect(socks, gap + n % 5 * 0.2)  # other moments of the load in every round
             opened, back = time.time(), set()
-            collect(socks, 1.0)  # frames sent before the new show was opened
-            while back != look and time.time() - opened < 90:
+            collect(socks, 0.2)  # frames sent before the new show was opened
+            held = not collect(socks, 0.5)  # the output stands still only while a show opens
+            while back != set(look) and time.time() - opened < 90:
                 back |= {p for p, _, _ in collect(socks, 0.5)}
             print(f"RELOAD ROUND {n}: {len(back)} of {len(look)} ports sending "
                   f"{time.time() - opened:.1f} s after the open", flush=True)
-            if back != look:
-                for p in load:
-                    p.kill()
-                back = {p for p, _, _ in collect(socks, 30.0)}
-                print(f"RELOAD ROUND {n}: {len(back)} of {len(look)} ports sending 30 s after the load "
-                      f"was taken off the CPU", flush=True)
-                bk_state(proc, "reload-stress")
-                print_stacks(proc.pid)
-                raise SystemExit(f"the output stays held after round {n}")
+            crashed = crash_files(since, *folders)
+            if crashed or proc.poll() is not None:
+                raise failed(n, f"BK crashed: {crashed}")
+            if back != set(look):
+                raise failed(n, "the output stays held")
+            if not held:
+                raise failed(n, "the output never stood still: the show was not opened, the round checks nothing")
         return 0
     finally:
-        for p in load:
-            if p.is_alive():
+        for p in load + [proc] + copies:
+            if (p.poll() is None) if isinstance(p, subprocess.Popen) else p.is_alive():
                 p.kill()
-        if proc.poll() is None:
-            proc.kill()
-            proc.wait()
+        proc.wait()
 
 
 def reload_check(exe, show, settle=12.0):
@@ -1310,7 +1346,7 @@ def main(argv):
     if cmd == "glide":
         return glide_check(argv[1], argv[2])
     if cmd == "reload-stress":
-        return reload_stress(argv[1], argv[2], int(argv[3]), int(argv[4]))
+        return reload_stress(argv[1], argv[2], int(argv[3]), int(argv[4]), int(argv[5]))
     if cmd == "reload":
         return reload_check(argv[1], argv[2])
     if cmd == "quit":

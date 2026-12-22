@@ -214,3 +214,12 @@ def test_phase_diff_wraps_around_the_cycle():
     assert abs(r.phase_diff(0.95, 0.02) - 0.07) < 1e-9
     assert abs(r.phase_diff(0.2, 0.7) - 0.5) < 1e-9
     assert r.phase_diff(0.4, 0.4) == 0
+
+
+def test_crash_files_are_only_the_new_ones(tmp_path):
+    import os
+    old, new, show = tmp_path / "crashlog.txt", tmp_path / "BlinderKitten.exe.1.dmp", tmp_path / "show.olga"
+    for f in (old, new, show):
+        f.write_text("x")
+    os.utime(old, (1000, 1000))
+    assert r.crash_files(2000, str(tmp_path), str(tmp_path / "missing")) == [str(new)]
