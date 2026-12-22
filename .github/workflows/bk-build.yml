@@ -331,6 +331,13 @@ jobs:
           Expand-Archive $zip "$env:RUNNER_TEMP\loopmidi"
           $p = Start-Process "$env:RUNNER_TEMP\loopmidi\loopMIDISetup.exe" "/install /quiet /norestart" -Wait -PassThru
           if ($p.ExitCode -notin 0, 3010) { throw "loopMIDI install failed: $($p.ExitCode)" }
+          # the server image has the audio services off; Windows lists MIDI devices only with them
+          foreach ($s in "AudioEndpointBuilder", "Audiosrv") {
+            Set-Service $s -StartupType Automatic
+            Start-Service $s
+          }
+          Get-Service AudioEndpointBuilder, Audiosrv | Format-Table Name, Status
+          Get-PnpDevice -Class MEDIA -ErrorAction SilentlyContinue | Format-Table Status, FriendlyName
           Get-Item "$env:SystemRoot\System32\teVirtualMIDI64.dll" | Format-List FullName, Length
 
       - name: Pads pressed while BK closes do not crash it (#30)

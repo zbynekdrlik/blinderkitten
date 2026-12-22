@@ -466,11 +466,17 @@ class VirtualMidi:
         self.port = self.dll.virtualMIDICreatePortEx2(name, None, None, 65535, 1)
         if not self.port:
             raise SystemExit(f"no virtual MIDI port: error {ctypes.get_last_error()}")
-        time.sleep(1.0)
-        self.id = self.interface_id(name)
+        end = time.time() + 20  # the port is a new device: Windows needs a moment to list it
+        while not (found := self.interface_id(name)):
+            if time.time() > end:
+                raise SystemExit(f"Windows does not list the MIDI input {name!r}, only {self.listed}")
+            time.sleep(0.5)
+        self.id = found
+        print(f"virtual MIDI input {self.id}", flush=True)
 
     def interface_id(self, name):
-        """The device id BK (JUCE) stores in a show: the device interface path, else the name."""
+        """The device id BK (JUCE) stores in a show: the device interface path, else the name;
+        None = not listed."""
         ct, mm = self.ct, self.ct.WinDLL("winmm")
 
         class Caps(ct.Structure):
@@ -478,15 +484,18 @@ class VirtualMidi:
                         ("mid", ct.c_uint16), ("pid", ct.c_uint16), ("version", ct.c_uint32),
                         ("name", ct.c_wchar * 32), ("support", ct.c_uint32)]
         mm.midiInMessage.argtypes = [ct.c_void_p, ct.c_uint32, ct.c_void_p, ct.c_void_p]
+        self.listed = []
         for i in range(mm.midiInGetNumDevs()):
             caps = Caps()
-            if mm.midiInGetDevCapsW(i, ct.byref(caps), ct.sizeof(caps)) or caps.name != name[:31]:
+            error = mm.midiInGetDevCapsW(i, ct.byref(caps), ct.sizeof(caps))
+            self.listed.append(caps.name or f"error {error}")
+            if error or caps.name != name[:31]:
                 continue
             path = ct.create_unicode_buffer(512)
             if mm.midiInMessage(i, 0x080C, ct.addressof(path), ct.sizeof(path)) == 0 and path.value:
                 return path.value
             return name
-        raise SystemExit(f"Windows does not list the MIDI input {name!r}")
+        return None
 
     def used_by(self, pid):
         ids, size = (self.ct.c_uint64 * 32)(), self.ct.c_uint32(256)
@@ -1044,7 +1053,7 @@ def live_check(exe, show):
 
     def levels(cue):
         values = cue["containers"]["commands"]["items"][0]["containers"]["values"]["items"]
-        return [(params(v).get("/value", 0), params(v).get("/valueTo") if params(v).get("/thru") else None)
+        return [(params(v).get("/value", 0), params(v).get("/valueTo", 0) if params(v).get("/thru") else None)
                 for v in values]
     result["colour"] = levels(cues[2])
     result["gradient"] = levels(cues[0])
