@@ -76,3 +76,33 @@ def test_a_pause_starts_at_beat_one(grid):
     r = grid([1000, 1500, 2000, 6000, 6400, 6800])
     assert [ok for ok, _, _ in r] == [False, True, True, False, True, True]
     assert r[-1][1] == pytest.approx(400) and beat_off(r[-1][2], 2) < 0.01
+
+
+CHASER = """
+#include "BeatGrid.h"
+#include <cstdio>
+#include <cstdlib>
+// a chaser served by a brain loop of 20 to 25 ms: argv = ms per beat, steps per tap, longest loop
+int main(int, char** v) { BeatGrid g; double beat = std::atof(v[1]), per = std::atof(v[2]), slow = std::atof(v[3]);
+  for (int i = 0; i < 9; i++) g.tap(1000 + i * beat, 8);
+  double first = 1000 + 8 * beat, t = first + 7, aimed = 0, end = 0, worst = 0; long steps = 0; std::srand(1);
+  while (t < first + 600000) {
+    if (t >= end) { if (steps > 2 && t - end > worst) worst = t - end;
+      end = g.stepEnd(t, beat / per, 1 / per, aimed); if (end < 0) return 1; steps++; }
+    t += 20 + (slow - 20) * std::rand() / RAND_MAX; }
+  std::printf("%.4f %.1f\\n", steps * beat / per / 600000, worst); }
+"""
+
+
+@pytest.mark.parametrize("bpm", [60, 120, 140, 180])
+@pytest.mark.parametrize("per_tap", [1, 2, 6, 6.7, 8, 11.2, 11.5])
+def test_a_chaser_keeps_the_tapped_rate(tmp_path, bpm, per_tap):
+    """Every setting of the church show: no step is lost, none comes later than two brain loops."""
+    with open(PATCH, encoding="utf-8", newline="") as f:
+        part = f.read().split("+++ b/Source/Definitions/Effect/BeatGrid.h\n", 1)[1].split("\ndiff --git")[0]
+    (tmp_path / "BeatGrid.h").write_text("".join(x[1:] + "\n" for x in part.split("\n") if x.startswith("+")))
+    (tmp_path / "main.cpp").write_text(CHASER)
+    subprocess.run(["g++", "-std=c++17", "-Wall", "-Werror", "-o", tmp_path / "c", tmp_path / "main.cpp"], check=True)
+    out = subprocess.run([tmp_path / "c", str(60000 / bpm), str(per_tap), "25"], capture_output=True, text=True, check=True)
+    rate, late = map(float, out.stdout.split())
+    assert rate == pytest.approx(1, abs=0.002) and late <= 50

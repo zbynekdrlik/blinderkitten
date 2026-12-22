@@ -946,9 +946,10 @@ def step_times(frames, channels=10, jump=5):
     return out
 
 
-def chase_check(exe, show, cuelist=78, beat=0.5, taps=9, tol=0.08, run=25.0):
+def chase_check(exe, show, per_tap, cuelist=78, tap_every=0.5, taps=9, late=0.065, run=25.0):
     """0 = the steps of a tapped chaser cuelist (TIK-TAK on the LED bars) land on the tapped beat and are
-    still on it after run seconds (#36)."""
+    still on it after run seconds (#36). per_tap = steps per tap; late = seconds a step may be off: one
+    DMX frame, one brain loop and the read. Steps shorter than twice that are only counted."""
     sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
     import bk_mcp
     socks = open_sockets()
@@ -965,7 +966,7 @@ def chase_check(exe, show, cuelist=78, beat=0.5, taps=9, tol=0.08, run=25.0):
         options = next(i["handle"] for i in client.call("organic_browse", {"scope": handle, "limit": 200})["items"]
                        if i["name"].lower() == "chaser options")
         set_param(client, options, "Speed", 90)
-        set_param(client, options, "Step per hits", 1)
+        set_param(client, options, "Step per hits", per_tap)
         tap = children(client, options)["Tap tempo"]["handle"]
         osc.sendto(osc_message("/cuelist/11/go"), OSC_ADDR)  # Farby: without a colour the LED bars stay dark
         collect(socks, 4.0)
@@ -973,12 +974,13 @@ def chase_check(exe, show, cuelist=78, beat=0.5, taps=9, tol=0.08, run=25.0):
         collect(socks, 1.3)
         tapped, first = [], time.perf_counter()
         for n in range(taps):
-            while time.perf_counter() < first + n * beat:
+            while time.perf_counter() < first + n * tap_every:
                 time.sleep(0.002)
             client.call("organic_trigger", {"handle": tap})
-            tapped.append(time.perf_counter() - n * beat)
+            tapped.append(time.perf_counter() - n * tap_every)
+        beat = tap_every / per_tap  # one step
         beat_one = sum(tapped) / len(tapped)
-        collect(socks, 2 * beat)
+        collect(socks, 2 * tap_every)
         frames, end = {}, time.perf_counter() + run
         while time.perf_counter() < end:
             for port, uni, dmx in collect(socks, 0.005):
@@ -986,7 +988,7 @@ def chase_check(exe, show, cuelist=78, beat=0.5, taps=9, tol=0.08, run=25.0):
         steps = max((step_times(f) for f in frames.values()), key=len)
         off = [((t - beat_one) / beat + 0.5) % 1.0 - 0.5 for t in steps]
         speed = children(client, options)["Speed"]["value"]
-        print(f"CHASE: {len(steps)} steps in {run:.0f} s, tapped {run / beat:.0f}, speed {speed:.1f} per minute", flush=True)
+        print(f"CHASE: {len(steps)} steps in {run:.0f} s, the tempo gives {run / beat:.0f}, speed {speed:.1f} per minute", flush=True)
         moving = {f"{p}/{u}": sum(h - lo > 5 for lo, h in zip(*e[:2]))
                   for (p, u), f in frames.items() for e in envelope([(p, u, d) for _, d in f]).values()}
         print(f"CHASE: channels that move, by port and universe: {moving}", flush=True)
@@ -995,9 +997,9 @@ def chase_check(exe, show, cuelist=78, beat=0.5, taps=9, tol=0.08, run=25.0):
         parts = [off[i * len(off) // 5:(i + 1) * len(off) // 5] or [9.0] for i in range(5)]
         print("CHASE: off the beat, in beats, for every fifth of the time: "
               + ", ".join(f"{min(p):+.2f}..{max(p):+.2f}" for p in parts), flush=True)
-        if abs(len(steps) - run / beat) > 1:
-            raise SystemExit("the chaser does not make one step per tapped beat")
-        if max(abs(x) for x in off) > tol + 0.05 / beat:  # 50 ms: one frame, one brain loop, the read
+        if abs(len(steps) - run / beat) > max(1, 0.03 * run / beat):
+            raise SystemExit("the chaser does not make the tapped number of steps")
+        if beat > 2 * late and max(abs(x) for x in off) * beat > late:
             raise SystemExit("the steps are not on the tapped beat")
         return 0
     except BaseException:
@@ -1417,7 +1419,7 @@ def main(argv):
     if cmd == "midi-quit":
         return midi_quit_check(argv[1], argv[2])
     if cmd == "chase":
-        return chase_check(argv[1], argv[2])
+        return chase_check(argv[1], argv[2], float(argv[3]))
     if cmd == "glide":
         return glide_check(argv[1], argv[2])
     if cmd == "reload-stress":

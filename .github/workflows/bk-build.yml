@@ -335,7 +335,8 @@ jobs:
         run: |
           set -euo pipefail
           python tools/test/bk_regress.py settings "$APPDATA/BlinderKitten/BlinderKitten.settings" --mcp
-          python tools/test/bk_regress.py chase run/patched/BlinderKitten.exe run/show.olga
+          python tools/test/bk_regress.py chase run/patched/BlinderKitten.exe run/show.olga 1
+          python tools/test/bk_regress.py chase run/patched/BlinderKitten.exe run/show.olga 11.5
 
       - name: Virtual MIDI driver (loopMIDI)
         if: ${{ !cancelled() && steps.shows.outcome == 'success' }}
