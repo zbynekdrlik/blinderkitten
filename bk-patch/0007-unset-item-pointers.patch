@@ -1,0 +1,1683 @@
+diff --git a/Source/BKEngine.h b/Source/BKEngine.h
+index eb5b69a..1a8861c 100644
+--- a/Source/BKEngine.h
++++ b/Source/BKEngine.h
+@@ -45,39 +45,39 @@ public:
+ 	DMXChannelView* currentDMXChannelView;
+ 
+ 	ControllableContainer uiParamsContainer;
+-	IntParameter* encodersNumber;
+-	IntParameter* gridCols;
+-	IntParameter* gridRows;
+-	FloatParameter* gridScale;
++	IntParameter* encodersNumber = nullptr;
++	IntParameter* gridCols = nullptr;
++	IntParameter* gridRows = nullptr;
++	FloatParameter* gridScale = nullptr;
+ 	//FloatParameter* panelScale;
+-	FloatParameter* encodersScale;
++	FloatParameter* encodersScale = nullptr;
+ 	IntParameter* encoderBigNumber;
+ 
+ 	ControllableContainer virtualParamsContainer;
+ 	EnumParameter* faderSelectionMode;
+-	IntParameter* virtualButtonGridCols;
+-	IntParameter* virtualButtonGridRows;
++	IntParameter* virtualButtonGridCols = nullptr;
++	IntParameter* virtualButtonGridRows = nullptr;
+ 
+-	IntParameter* virtualFaderCols;
+-	IntParameter* virtualFaderRotary;
+-	IntParameter* virtualFaderAbove;
+-	IntParameter* virtualFaderSize;
+-	IntParameter* virtualFaderBelow;
++	IntParameter* virtualFaderCols = nullptr;
++	IntParameter* virtualFaderRotary = nullptr;
++	IntParameter* virtualFaderAbove = nullptr;
++	IntParameter* virtualFaderSize = nullptr;
++	IntParameter* virtualFaderBelow = nullptr;
+ 
+ 	ControllableContainer genericSettingsContainer;
+ 	IntParameter* tapTempoHistory;
+-	IntParameter* defaultPresetId;
++	IntParameter* defaultPresetId = nullptr;
+ 	IntParameter* multiThreadBrain;
+ 	IntParameter* startupCuelistId;
+ 
+ 
+ 	ControllableContainer conductorInfosContainer;
+-	IntParameter* conductorCuelistId;
+-	IntParameter* conductorTitleSize;
+-	IntParameter* conductorTextSize;
+-	ColorParameter* conductorCurrentCueColor;
+-	ColorParameter* conductorNextCueColor;
+-	IntParameter* cuelistSheetTextSize;
++	IntParameter* conductorCuelistId = nullptr;
++	IntParameter* conductorTitleSize = nullptr;
++	IntParameter* conductorTextSize = nullptr;
++	ColorParameter* conductorCurrentCueColor = nullptr;
++	ColorParameter* conductorNextCueColor = nullptr;
++	IntParameter* cuelistSheetTextSize = nullptr;
+ 
+ 	ControllableContainer colorPickerContainer;
+ 	TargetParameter* CPRedChannel;
+diff --git a/Source/Common/DMX/device/DMXArtNetDevice.h b/Source/Common/DMX/device/DMXArtNetDevice.h
+index e0e981c..573814e 100644
+--- a/Source/Common/DMX/device/DMXArtNetDevice.h
++++ b/Source/Common/DMX/device/DMXArtNetDevice.h
+@@ -62,8 +62,8 @@ public:
+ 	IntParameter* outputNet;
+ 	IntParameter* outputSubnet;
+ 	IntParameter* outputUniverse = nullptr;
+-	BoolParameter* forceSrcPort;
+-	BoolParameter* shouldSendArtSync;
++	BoolParameter* forceSrcPort = nullptr;
++	BoolParameter* shouldSendArtSync = nullptr;
+ 
+ 	StringParameter* discoverNodesIP;
+ 	Trigger* findNodesBtn;
+diff --git a/Source/Common/DMX/device/DMXDevice.h b/Source/Common/DMX/device/DMXDevice.h
+index 96bbbe5..89935bd 100644
+--- a/Source/Common/DMX/device/DMXDevice.h
++++ b/Source/Common/DMX/device/DMXDevice.h
+@@ -31,8 +31,8 @@ public:
+ 	EnablingControllableContainer* inputCC;
+ 
+ 	EnablingControllableContainer* outputCC;
+-	BoolParameter * alwaysSend;
+-	IntParameter * targetRate;
++	BoolParameter * alwaysSend = nullptr;
++	IntParameter * targetRate = nullptr;
+ 
+ 	void setConnected(bool value);
+ 
+diff --git a/Source/Common/DMX/device/DMXKingDevice.h b/Source/Common/DMX/device/DMXKingDevice.h
+index 95e4f5b..9ee773c 100644
+--- a/Source/Common/DMX/device/DMXKingDevice.h
++++ b/Source/Common/DMX/device/DMXKingDevice.h
+@@ -20,7 +20,7 @@ public:
+ 	~DMXKingDevice();
+ 
+ 	// Port selection parameter
+-	EnumParameter* outputPort;
++	EnumParameter* outputPort = nullptr;
+ 	int getCurrentOutputPortNumber() const;
+ 
+ 	// Override DMXSerialDevice methods to use shared hardware
+diff --git a/Source/Common/DMX/device/DMXSACNDevice.h b/Source/Common/DMX/device/DMXSACNDevice.h
+index 4ca7e79..ceeec2b 100644
+--- a/Source/Common/DMX/device/DMXSACNDevice.h
++++ b/Source/Common/DMX/device/DMXSACNDevice.h
+@@ -18,11 +18,11 @@ public:
+     juce::String getName() const;
+     juce::String getDescription() const;
+ 
+-    NetworkInterfaceParameter* networkInterface;
++    NetworkInterfaceParameter* networkInterface = nullptr;
+ 
+-    IntParameter* universeParam;
+-    BoolParameter* multicast;
+-    StringParameter* remoteHost;
++    IntParameter* universeParam = nullptr;
++    BoolParameter* multicast = nullptr;
++    StringParameter* remoteHost = nullptr;
+     IntParameter* remotePort;
+     StringParameter* nodeName;
+     IntParameter* priority;
+diff --git a/Source/Common/DMX/device/DMXSerialDevice.h b/Source/Common/DMX/device/DMXSerialDevice.h
+index 88ce959..1517b13 100644
+--- a/Source/Common/DMX/device/DMXSerialDevice.h
++++ b/Source/Common/DMX/device/DMXSerialDevice.h
+@@ -20,7 +20,7 @@ public:
+ 	DMXSerialDevice(const String &name, Type type, bool canReceive);
+ 	virtual ~DMXSerialDevice();
+ 
+-	SerialDeviceParameter * portParam;
++	SerialDeviceParameter * portParam = nullptr;
+ 	SerialDevice * dmxPort;
+ 
+ 	//Device info
+diff --git a/Source/Definitions/Actions/CuelistAction.h b/Source/Definitions/Actions/CuelistAction.h
+index 9ce69be..660bc9b 100644
+--- a/Source/Definitions/Actions/CuelistAction.h
++++ b/Source/Definitions/Actions/CuelistAction.h
+@@ -36,7 +36,7 @@ public:
+                         CL_SPEED_MULT, CL_SIZE_MULT, CL_SPEED_MULT_FIXED, CL_SIZE_MULT_FIXED
+     };
+     ActionType actionType;
+-    BoolParameter* useMainConductor;
++    BoolParameter* useMainConductor = nullptr;
+     IntParameter* cuelistId;
+     FloatParameter* cueId;
+     FloatParameter* maxSpeed;
+diff --git a/Source/Definitions/Actions/GenericAction.h b/Source/Definitions/Actions/GenericAction.h
+index 5c9ce20..e29b0fa 100644
+--- a/Source/Definitions/Actions/GenericAction.h
++++ b/Source/Definitions/Actions/GenericAction.h
+@@ -22,7 +22,7 @@ public:
+ 
+ 	enum ActionType { SET_VALUE, TRIGGER };
+ 	ActionType actionType;
+-	TargetParameter* target;
++	TargetParameter* target = nullptr;
+ 	WeakReference<Parameter> value;
+ 	var dataToLoad;
+ 	var ghostValueData; // to keep when target is lost
+diff --git a/Source/Definitions/Actions/InputPanelAction.h b/Source/Definitions/Actions/InputPanelAction.h
+index 5582d3d..6c6ff97 100644
+--- a/Source/Definitions/Actions/InputPanelAction.h
++++ b/Source/Definitions/Actions/InputPanelAction.h
+@@ -28,7 +28,7 @@ public:
+ 
+     EnumParameter* useAnotherTargetType;
+     IntParameter* useAnotherTargetId;
+-    BoolParameter* useAnotherRandomize;
++    BoolParameter* useAnotherRandomize = nullptr;
+ 
+     IntParameter* useAnotherOtherId;
+     IntParameter* useAnotherFromId;
+@@ -37,10 +37,10 @@ public:
+     IntParameter* organicLayoutId;
+ 
+     IntParameter* directFixtureFrom;
+-    BoolParameter* directFixtureThru;
++    BoolParameter* directFixtureThru = nullptr;
+     IntParameter* directFixtureTo;
+     IntParameter* directSubFixtureFrom;
+-    BoolParameter* directSubFixtureThru;
++    BoolParameter* directSubFixtureThru = nullptr;
+     IntParameter* directSubFixtureTo;
+     TargetParameter* directChanneltype;
+ 
+diff --git a/Source/Definitions/Actions/InterfaceAction.h b/Source/Definitions/Actions/InterfaceAction.h
+index 102a60a..ee5c79a 100644
+--- a/Source/Definitions/Actions/InterfaceAction.h
++++ b/Source/Definitions/Actions/InterfaceAction.h
+@@ -43,7 +43,7 @@ public:
+     StringParameter* oscOutputValueString = nullptr;
+     Point2DParameter* outputRangeOSC = nullptr;
+ 
+-    BoolParameter* linkInput;
++    BoolParameter* linkInput = nullptr;
+ 
+     void updateDisplay();
+     void onContainerParameterChangedInternal(Parameter*);
+diff --git a/Source/Definitions/Actions/SoloPoolAction.h b/Source/Definitions/Actions/SoloPoolAction.h
+index 98dcceb..4e59c97 100644
+--- a/Source/Definitions/Actions/SoloPoolAction.h
++++ b/Source/Definitions/Actions/SoloPoolAction.h
+@@ -22,7 +22,7 @@ public:
+     enum ActionType { SOLP_RANDOM, SOLP_STOP, SOLP_START, SOLP_SIZE, SOLP_SET_SIZE, SOLP_SPEED, SOLP_DOUBLESPEED, SOLP_HALFSPEED, SOLP_TAPTEMPO, SOLP_FLASH, SOLP_SWOP, SOLP_TIMED_FLASH, SOLP_TIMED_SWOP, SOLP_STOP_INSTANT, SOLP_SET_SPEED, SOLP_FADE, SOLP_FADE_FIXED };
+     ActionType actionType;
+     IntParameter* targetId;
+-    BoolParameter* targetIdThru;
++    BoolParameter* targetIdThru = nullptr;
+     IntParameter* targetIdTo;
+ 
+     FloatParameter* maxSpeed;
+diff --git a/Source/Definitions/Assistant/Assistant.h b/Source/Definitions/Assistant/Assistant.h
+index 0ede2e5..a700487 100644
+--- a/Source/Definitions/Assistant/Assistant.h
++++ b/Source/Definitions/Assistant/Assistant.h
+@@ -33,7 +33,7 @@ public:
+ 	IntParameter* patcherFirstAddress;
+ 	IntParameter* patcherAddressInterval;
+ 	BoolParameter* patcherMakeGroup;
+-	Trigger* patcherBtn;
++	Trigger* patcherBtn = nullptr;
+ 
+ 	ControllableContainer paletteMakerCC;
+ 	IntParameter* paletteGroupId;
+@@ -44,31 +44,31 @@ public:
+ 	IntParameter* paletteCuelistId;
+ 	StringParameter* paletteName;
+ 	BoolParameter* paletteKeepEmpty;
+-	Trigger* paletteBtn;
++	Trigger* paletteBtn = nullptr;
+ 
+ 	ControllableContainer soloPaletteMakerCC;
+ 	IntParameter* soloPalettePoolId;
+ 	IntParameter* soloPaletteCuelistId;
+ 	StringParameter* soloPaletteName;
+-	Trigger* soloPaletteBtn;
++	Trigger* soloPaletteBtn = nullptr;
+ 
+ 	ControllableContainer masterMakerCC;
+ 	IntParameter* masterFirstGroupId;
+ 	IntParameter* masterLastGroupId;
+ 	CommandValueManager masterValue;
+-	Trigger* masterBtn;
++	Trigger* masterBtn = nullptr;
+ 
+ 	ControllableContainer fixtureSwapperCC;
+ 	TargetParameter* swapperOld;
+ 	TargetParameter* swapperNew;
+-	Trigger* swapperBtn;
++	Trigger* swapperBtn = nullptr;
+ 
+ 	ControllableContainer midiMapperCC;
+ 	TargetParameter* midiMapperTargetInterface;
+ 	EnumParameter* midiMapperTargetType = nullptr;
+ 	IntParameter* midiMapperTargetId;
+ 	IntParameter* midiMapperPageNumber;
+-	Trigger* midiMapperBtn;
++	Trigger* midiMapperBtn = nullptr;
+ 
+ 	ControllableContainer asciiCC;
+ 	BoolParameter* asciiPatch;
+@@ -83,17 +83,17 @@ public:
+ 	TargetParameter* asciiChannelFixtureType;
+ 	TargetParameter* asciiDimmerChannel;
+ 	BoolParameter* asciiTracking;
+-	Trigger* importAsciiBtn;
+-	Trigger* exportAsciiBtn;
++	Trigger* importAsciiBtn = nullptr;
++	Trigger* exportAsciiBtn = nullptr;
+ 
+ 	ControllableContainer controlsCC;
+-	Trigger* offCuelistsBtn;
+-	Trigger* killCuelistsBtn;
+-	Trigger* stopEffectsBtn;
+-	Trigger* stopCarouselsBtn;
+-	IntParameter* randomSeed;
+-	Trigger* resetRandomBtn;
+-	Trigger* loadRunningCuelistsBtn;
++	Trigger* offCuelistsBtn = nullptr;
++	Trigger* killCuelistsBtn = nullptr;
++	Trigger* stopEffectsBtn = nullptr;
++	Trigger* stopCarouselsBtn = nullptr;
++	IntParameter* randomSeed = nullptr;
++	Trigger* resetRandomBtn = nullptr;
++	Trigger* loadRunningCuelistsBtn = nullptr;
+ 
+ 	bool pleasePatchFixtures = false;
+ 	bool pleaseCreatePalette = false;
+diff --git a/Source/Definitions/BKPathPreset/BKPathPreset.h b/Source/Definitions/BKPathPreset/BKPathPreset.h
+index ec4dddf..6fc3e7c 100644
+--- a/Source/Definitions/BKPathPreset/BKPathPreset.h
++++ b/Source/Definitions/BKPathPreset/BKPathPreset.h
+@@ -25,9 +25,9 @@ public:
+     String objectType;
+     var objectData;
+ 
+-    IntParameter* id;
++    IntParameter* id = nullptr;
+     int registeredId = 0;
+-    StringParameter* userName;
++    StringParameter* userName = nullptr;
+     void onContainerParameterChangedInternal(Parameter* p);
+     void updateName();
+ 
+diff --git a/Source/Definitions/Bundle/Bundle.h b/Source/Definitions/Bundle/Bundle.h
+index 0a9f202..74c5489 100644
+--- a/Source/Definitions/Bundle/Bundle.h
++++ b/Source/Definitions/Bundle/Bundle.h
+@@ -29,9 +29,9 @@ public:
+     String objectType;
+     var objectData;
+ 
+-    IntParameter* id;
++    IntParameter* id = nullptr;
+     int registeredId = 0;
+-    StringParameter* userName;
++    StringParameter* userName = nullptr;
+     void updateName();
+     BundleSelectionManager selection;
+ 
+diff --git a/Source/Definitions/Bundle/BundleSelection.h b/Source/Definitions/Bundle/BundleSelection.h
+index 45c58fd..daf2a35 100644
+--- a/Source/Definitions/Bundle/BundleSelection.h
++++ b/Source/Definitions/Bundle/BundleSelection.h
+@@ -24,9 +24,9 @@ class BundleSelection:
+     var objectData;
+ 
+     EnumParameter* plusOrMinus;
+-    EnumParameter* targetType;
++    EnumParameter* targetType = nullptr;
+     IntParameter* valueFrom;
+-    BoolParameter* thru;
++    BoolParameter* thru = nullptr;
+     IntParameter* valueTo;
+ 
+     void updateDisplay();
+diff --git a/Source/Definitions/Carousel/Carousel.h b/Source/Definitions/Carousel/Carousel.h
+index 7736a4e..2acc15e 100644
+--- a/Source/Definitions/Carousel/Carousel.h
++++ b/Source/Definitions/Carousel/Carousel.h
+@@ -30,15 +30,15 @@ public:
+     String objectType;
+     var objectData;
+ 
+-    IntParameter* id;
++    IntParameter* id = nullptr;
+     IntParameter* layerId;
+     int registeredId = 0;
+-    StringParameter* userName;
++    StringParameter* userName = nullptr;
+     void onContainerParameterChangedInternal(Parameter* p);
+     void onControllableFeedbackUpdateInternal(ControllableContainer* cc, Controllable* c);
+     void updateName();
+ 
+-    BoolParameter* isCarouselOn;
++    BoolParameter* isCarouselOn = nullptr;
+     bool isOn = false;
+     bool isFlashing = false;
+     bool isSwopping = false;
+@@ -46,9 +46,9 @@ public:
+     Trigger* startBtn;
+     Trigger* stopBtn;
+ 
+-    BoolParameter* autoStartAndStop;
+-    FloatParameter* speed;
+-    FloatParameter* sizeValue;
++    BoolParameter* autoStartAndStop = nullptr;
++    FloatParameter* speed = nullptr;
++    FloatParameter* sizeValue = nullptr;
+     FloatParameter* flashValue;
+     String currentSizeController = "";
+     String nextSizeController = "";
+@@ -99,7 +99,7 @@ public:
+     void tapTempo();
+ 
+     void midiClockInterfaceChanged();
+-    TargetParameter* midiClockSyncInterface;
++    TargetParameter* midiClockSyncInterface = nullptr;
+     MIDIInterface* currentMidiClockSyncInterface = nullptr;
+     double lastMidiTick = 0;
+ 
+diff --git a/Source/Definitions/Command/Command.h b/Source/Definitions/Command/Command.h
+index 489618e..f82c0bc 100644
+--- a/Source/Definitions/Command/Command.h
++++ b/Source/Definitions/Command/Command.h
+@@ -40,7 +40,7 @@ public:
+     BoolParameter* doNotTrack;
+     MoveInBlackManager moveInBlack;
+     FloatParameter* moveInBlackDelay;
+-    BoolParameter* useValuesAsPath;
++    BoolParameter* useValuesAsPath = nullptr;
+ 
+     CommandSelectionManager selection;
+     CommandValueManager values;
+diff --git a/Source/Definitions/Command/CommandSelection.h b/Source/Definitions/Command/CommandSelection.h
+index ad314e9..2dba86d 100644
+--- a/Source/Definitions/Command/CommandSelection.h
++++ b/Source/Definitions/Command/CommandSelection.h
+@@ -24,17 +24,17 @@ class CommandSelection:
+     var objectData;
+ 
+     EnumParameter* plusOrMinus;
+-    EnumParameter* targetType;
++    EnumParameter* targetType = nullptr;
+     IntParameter* valueFrom;
+-    BoolParameter* thru;
++    BoolParameter* thru = nullptr;
+     IntParameter* valueTo;
+ 
+-    BoolParameter* subSel;
++    BoolParameter* subSel = nullptr;
+     IntParameter* subFrom;
+-    BoolParameter* subThru;
++    BoolParameter* subThru = nullptr;
+     IntParameter* subTo;
+ 
+-    EnumParameter* filter;
++    EnumParameter* filter = nullptr;
+     StringParameter* pattern;
+     BoolParameter* symmetry;
+     IntParameter* randomSeed;
+diff --git a/Source/Definitions/Command/CommandTiming.h b/Source/Definitions/Command/CommandTiming.h
+index 8bc1257..7a20410 100644
+--- a/Source/Definitions/Command/CommandTiming.h
++++ b/Source/Definitions/Command/CommandTiming.h
+@@ -25,7 +25,7 @@ public:
+ 
+     // TargetParameter* timePreset;
+ 
+-    EnumParameter* presetOrValue;
++    EnumParameter* presetOrValue = nullptr;
+     IntParameter* presetId;
+ 
+     FloatParameter* fadeFrom;
+@@ -34,8 +34,8 @@ public:
+     BoolParameter* symmetryDelay;
+     BoolParameter* randomizeDelay;
+ 
+-    BoolParameter* thruDelay;
+-    BoolParameter* thruFade;
++    BoolParameter* thruDelay = nullptr;
++    BoolParameter* thruFade = nullptr;
+     FloatParameter* fadeTo;
+     BoolParameter* symmetryFade;
+     BoolParameter* randomizeFade;
+diff --git a/Source/Definitions/Command/CommandTimingFiltered.h b/Source/Definitions/Command/CommandTimingFiltered.h
+index 23bd15a..5734324 100644
+--- a/Source/Definitions/Command/CommandTimingFiltered.h
++++ b/Source/Definitions/Command/CommandTimingFiltered.h
+@@ -31,8 +31,8 @@ public:
+     BoolParameter* symmetryDelay;
+     BoolParameter* randomizeDelay;
+ 
+-    BoolParameter* thruDelay;
+-    BoolParameter* thruFade;
++    BoolParameter* thruDelay = nullptr;
++    BoolParameter* thruFade = nullptr;
+     FloatParameter* fadeTo;
+     BoolParameter* symmetryFade;
+     BoolParameter* randomizeFade;
+diff --git a/Source/Definitions/Command/CommandValue.h b/Source/Definitions/Command/CommandValue.h
+index bbb790a..237c602 100644
+--- a/Source/Definitions/Command/CommandValue.h
++++ b/Source/Definitions/Command/CommandValue.h
+@@ -22,16 +22,16 @@ class CommandValue:
+     String objectType;
+     var objectData;
+ 
+-    EnumParameter* presetOrValue;
++    EnumParameter* presetOrValue = nullptr;
+ 
+-    TargetParameter* channelType;
++    TargetParameter* channelType = nullptr;
+ 
+-    BoolParameter* release;
++    BoolParameter* release = nullptr;
+ 
+     IntParameter* presetIdFrom;
+     FloatParameter* valueFrom;
+ 
+-    BoolParameter* thru;
++    BoolParameter* thru = nullptr;
+ 
+     IntParameter* presetIdTo;
+     FloatParameter* valueTo;
+diff --git a/Source/Definitions/Cue/Cue.h b/Source/Definitions/Cue/Cue.h
+index 969cdbc..8d78aba 100644
+--- a/Source/Definitions/Cue/Cue.h
++++ b/Source/Definitions/Cue/Cue.h
+@@ -34,33 +34,33 @@ public:
+     BaseManager<Command> commands;
+     BaseManager<Task> tasks;
+     BaseManager<Task> tasksOffCue;
+-    FloatParameter* id;
++    FloatParameter* id = nullptr;
+ 
+     StringParameter* cueText;
+     StringParameter* goText;
+-    StringParameter* chapterText;
++    StringParameter* chapterText = nullptr;
+ 
+     EnumParameter* autoFollow = nullptr;
+-    FloatParameter* autoFollowTiming;
+-    FloatParameter* autoFollowCountDown;
++    FloatParameter* autoFollowTiming = nullptr;
++    FloatParameter* autoFollowCountDown = nullptr;
+     BoolParameter* canBeRandomlyCalled;
+     BoolParameter* loadWindowBreakLine;
+     double TSAutoFollowStart;
+     double TSAutoFollowEnd;
+ 
+-    BoolParameter* releaseCurrentTracking;
++    BoolParameter* releaseCurrentTracking = nullptr;
+     TargetParameter* reuseCue;
+ 
+     ControllableContainer actionsContainer;
+-    Trigger* goBtn;
+-    Trigger* loadBtn;
+-    Trigger* replaceBtn;
+-    Trigger* mergeBtn;
+-    Trigger* createAfterBtn;
+-    Trigger* createBeforeBtn;
+-    Trigger* cleanUnusedCommandsBtn;
+-    Trigger* regroupCommandsBtn;
+-    Trigger* takeSelectionBtn;
++    Trigger* goBtn = nullptr;
++    Trigger* loadBtn = nullptr;
++    Trigger* replaceBtn = nullptr;
++    Trigger* mergeBtn = nullptr;
++    Trigger* createAfterBtn = nullptr;
++    Trigger* createBeforeBtn = nullptr;
++    Trigger* cleanUnusedCommandsBtn = nullptr;
++    Trigger* regroupCommandsBtn = nullptr;
++    Trigger* takeSelectionBtn = nullptr;
+ 
+     MoveInBlackManager moveInBlack;
+     FloatParameter* moveInBlackDelay;
+@@ -115,12 +115,12 @@ public:
+     double maxTiming = 0;
+     //void updateChannels();
+ 
+-    FloatParameter* htpInDelay;
+-    FloatParameter* htpOutDelay;
+-    FloatParameter* ltpDelay;
+-    FloatParameter* htpInFade;
+-    FloatParameter* htpOutFade;
+-    FloatParameter* ltpFade;
++    FloatParameter* htpInDelay = nullptr;
++    FloatParameter* htpOutDelay = nullptr;
++    FloatParameter* ltpDelay = nullptr;
++    FloatParameter* htpInFade = nullptr;
++    FloatParameter* htpOutFade = nullptr;
++    FloatParameter* ltpFade = nullptr;
+ 
+     ControllableContainer timingContainer;
+     StringParameter* lastTriggeredTS;
+diff --git a/Source/Definitions/Cue/Task.h b/Source/Definitions/Cue/Task.h
+index 454ea03..3517e84 100644
+--- a/Source/Definitions/Cue/Task.h
++++ b/Source/Definitions/Cue/Task.h
+@@ -25,17 +25,17 @@ public:
+ 
+     IntParameter* originId;
+ 
+-    EnumParameter* targetType;
++    EnumParameter* targetType = nullptr;
+     IntParameter* targetId;
+-    BoolParameter* targetThru;
++    BoolParameter* targetThru = nullptr;
+     IntParameter* targetIdTo;
+ 
+-    EnumParameter* cuelistAction;
+-    EnumParameter* effectAction;
+-    EnumParameter* carouselAction;
+-    EnumParameter* mapperAction;
+-    EnumParameter* trackerAction;
+-    EnumParameter* bundleAction;
++    EnumParameter* cuelistAction = nullptr;
++    EnumParameter* effectAction = nullptr;
++    EnumParameter* carouselAction = nullptr;
++    EnumParameter* mapperAction = nullptr;
++    EnumParameter* trackerAction = nullptr;
++    EnumParameter* bundleAction = nullptr;
+ 
+     BoolParameter* useHTP;
+     BoolParameter* useLTP;
+diff --git a/Source/Definitions/Cuelist/Cuelist.h b/Source/Definitions/Cuelist/Cuelist.h
+index e2c7c44..3ab4287 100644
+--- a/Source/Definitions/Cuelist/Cuelist.h
++++ b/Source/Definitions/Cuelist/Cuelist.h
+@@ -35,10 +35,10 @@ public:
+ 
+     double lastGoTS = 0;
+ 
+-    IntParameter* id;
++    IntParameter* id = nullptr;
+     IntParameter* layerId;
+     int registeredId = 0;
+-    StringParameter* userName;
++    StringParameter* userName = nullptr;
+     void updateName();
+ 
+     IntParameter* soloPool;
+@@ -50,14 +50,14 @@ public:
+     ControllableContainer chaserOptions;
+     BoolParameter* isChaser;
+     EnumParameter* chaserDirection;
+-    FloatParameter* chaserSpeed;
+-    FloatParameter* chaserInFade;
+-    FloatParameter* chaserOutFade;
++    FloatParameter* chaserSpeed = nullptr;
++    FloatParameter* chaserInFade = nullptr;
++    FloatParameter* chaserOutFade = nullptr;
+     FloatParameter* chaserRunXTimes;
+     Automation chaserFadeInCurve;
+     Automation chaserFadeOutCurve;
+     FloatParameter* chaserStepPerTap;
+-    Trigger* chaserTapTempo;
++    Trigger* chaserTapTempo = nullptr;
+ 
+     MultiplicatorLinkManager speedMult;
+ 
+@@ -69,7 +69,7 @@ public:
+     IntParameter* chaseGenBlocks;
+     IntParameter* chaseGenWings;
+     BoolParameter* chaseGenFixturesOnly;
+-    Trigger* chaserGenButton;
++    Trigger* chaserGenButton = nullptr;
+ 
+     double chaserStepDuration = 1000;
+     double chaserFadeInDuration = 0;
+@@ -103,13 +103,13 @@ public:
+ 
+     Trigger* selectAsMainConductorBtn;
+ 
+-    BoolParameter * isCuelistOn;
++    BoolParameter * isCuelistOn = nullptr;
+ 
+-    FloatParameter* HTPLevel;
+-    FloatParameter* LTPLevel;
++    FloatParameter* HTPLevel = nullptr;
++    FloatParameter* LTPLevel = nullptr;
+     float lastHTPLevel = -1;
+     float lastLTPLevel = -1;
+-    FloatParameter* flashLevel;
++    FloatParameter* flashLevel = nullptr;
+     BoolParameter* flashWithLtpLevel;
+     BoolParameter* absoluteLTPValue;
+ 
+@@ -135,27 +135,27 @@ public:
+     BoolParameter* loopTracking;
+     BoolParameter* offIfOverwritten;
+     BoolParameter* isRandom;
+-    BoolParameter* autoStart;
+-    BoolParameter* autoStop;
++    BoolParameter* autoStart = nullptr;
++    BoolParameter* autoStop = nullptr;
+     BoolParameter* excludeFromGrandMaster;
+     BoolParameter* excludeFromSwop;
+ 
+-    FloatParameter* nextCueId;
++    FloatParameter* nextCueId = nullptr;
+ 
+     Automation offFadeCurve;
+-    FloatParameter* offFade;
++    FloatParameter* offFade = nullptr;
+     HashMap<SubFixtureChannel*, std::shared_ptr<ChannelValue>> activeValues;
+     HashMap<SubFixtureChannel*, std::shared_ptr<ChannelValue>> flashingValues;
+     Array<Command*> commandHistory;
+     CriticalSection isComputing;
+ 
+     TargetParameter* currentCue;
+-    TargetParameter* nextCue;
++    TargetParameter* nextCue = nullptr;
+ 
+     FloatParameter* currentFade;
+-    FloatParameter* upFadeController;
+-    FloatParameter* downFadeController;
+-    FloatParameter* crossFadeController;
++    FloatParameter* upFadeController = nullptr;
++    FloatParameter* downFadeController = nullptr;
++    FloatParameter* crossFadeController = nullptr;
+     bool upFadeCanMove = true;
+     bool downFadeCanMove = true;
+     bool crossFadeCanMove = true;
+@@ -285,7 +285,7 @@ public:
+     double getSpeedMult();
+ 
+     void timecodeInterfaceChanged();
+-    TargetParameter* timecodeSyncInterface;
++    TargetParameter* timecodeSyncInterface = nullptr;
+     Interface* currentTimecodeSyncInterface = nullptr;
+     void timecodeUpdated(int tc);
+ 
+diff --git a/Source/Definitions/CurvePreset/CurvePreset.h b/Source/Definitions/CurvePreset/CurvePreset.h
+index 95f599b..aab5c32 100644
+--- a/Source/Definitions/CurvePreset/CurvePreset.h
++++ b/Source/Definitions/CurvePreset/CurvePreset.h
+@@ -24,9 +24,9 @@ public:
+     String objectType;
+     var objectData;
+ 
+-    IntParameter* id;
++    IntParameter* id = nullptr;
+     int registeredId = 0;
+-    StringParameter* userName;
++    StringParameter* userName = nullptr;
+     void onContainerParameterChangedInternal(Parameter* p);
+     void updateName();
+     Automation curve;
+diff --git a/Source/Definitions/Effect/Effect.h b/Source/Definitions/Effect/Effect.h
+index efaaec9..3476c8a 100644
+--- a/Source/Definitions/Effect/Effect.h
++++ b/Source/Definitions/Effect/Effect.h
+@@ -31,15 +31,15 @@ public:
+     String objectType;
+     var objectData;
+ 
+-    IntParameter* id;
++    IntParameter* id = nullptr;
+     IntParameter* layerId;
+     int registeredId = 0;
+-    StringParameter* userName;
++    StringParameter* userName = nullptr;
+     void onContainerParameterChangedInternal(Parameter* p);
+     void onControllableFeedbackUpdateInternal(ControllableContainer* cc, Controllable* c);
+     void updateName();
+ 
+-    BoolParameter* isEffectOn;
++    BoolParameter* isEffectOn = nullptr;
+     bool isOn = false;
+     bool isFlashing = false;
+     bool isSwopping = false;
+@@ -47,9 +47,9 @@ public:
+     Trigger* startBtn;
+     Trigger* stopBtn;
+ 
+-    BoolParameter* autoStartAndStop;
+-    FloatParameter* speed;
+-    FloatParameter* sizeValue;
++    BoolParameter* autoStartAndStop = nullptr;
++    FloatParameter* speed = nullptr;
++    FloatParameter* sizeValue = nullptr;
+     FloatParameter* flashValue;
+     BoolParameter* noLoop;
+     String currentSizeController = "";
+@@ -82,7 +82,7 @@ public:
+     Trigger* tapTempoBtn;
+     FloatParameter* beatPerCycle;
+ 
+-    TargetParameter* midiClockSyncInterface;
++    TargetParameter* midiClockSyncInterface = nullptr;
+ 
+     FloatParameter* sizeMultiplier;
+     FloatParameter* speedMultiplier;
+diff --git a/Source/Definitions/Effect/EffectParam.h b/Source/Definitions/Effect/EffectParam.h
+index 12c29dc..1b47d02 100644
+--- a/Source/Definitions/Effect/EffectParam.h
++++ b/Source/Definitions/Effect/EffectParam.h
+@@ -25,17 +25,17 @@ class EffectParam:
+     String objectType;
+     var objectData;
+ 
+-    FloatParameter* elementsStart;
+-    FloatParameter* elementsSpread;
++    FloatParameter* elementsStart = nullptr;
++    FloatParameter* elementsSpread = nullptr;
+     
+-    IntParameter* buddying;
++    IntParameter* buddying = nullptr;
+     IntParameter* blocks;
+-    IntParameter* wings;
++    IntParameter* wings = nullptr;
+     BoolParameter* wingsInvertSelections;
+     BoolParameter* wingsInvertValues;
+     BoolParameter* wingsSoloCenterDisable;
+ 
+-    EnumParameter* effectMode;
++    EnumParameter* effectMode = nullptr;
+     TargetParameter* paramType;
+     FloatParameter* curveSize;
+     FloatParameter* baseValue;
+diff --git a/Source/Definitions/Effect/EffectRow.h b/Source/Definitions/Effect/EffectRow.h
+index 7c99733..6076020 100644
+--- a/Source/Definitions/Effect/EffectRow.h
++++ b/Source/Definitions/Effect/EffectRow.h
+@@ -27,7 +27,7 @@ class EffectRow:
+     ControllableContainer curveContainer;
+     BaseManager<EffectParam> paramContainer;
+ 
+-    EnumParameter* curvePresetOrValue;
++    EnumParameter* curvePresetOrValue = nullptr;
+     Automation curve;
+     FloatParameter* curveOrigin;
+     IntParameter* presetId;
+diff --git a/Source/Definitions/Fixture/Fixture.h b/Source/Definitions/Fixture/Fixture.h
+index 1694205..26501e1 100644
+--- a/Source/Definitions/Fixture/Fixture.h
++++ b/Source/Definitions/Fixture/Fixture.h
+@@ -27,24 +27,24 @@ public:
+     String objectType;
+     var objectData;
+ 
+-    IntParameter* id;
++    IntParameter* id = nullptr;
+     int registeredId = 0;
+-    StringParameter* userName;
++    StringParameter* userName = nullptr;
+     void onContainerParameterChangedInternal(Parameter* p);
+     void onControllableFeedbackUpdateInternal(ControllableContainer* cc, Controllable* c);
+     void updateName();
+     void updateSubFixtureNames();
+     void updateDisplay();
+ 
+-    TargetParameter* devTypeParam;
++    TargetParameter* devTypeParam = nullptr;
+ 
+-    BoolParameter* useCustomLayoutStrokeColor;
+-    ColorParameter* layoutStrokeColor;
+-    BoolParameter* useCustomLayoutFillColor;
+-    ColorParameter* layoutFillColor;
++    BoolParameter* useCustomLayoutStrokeColor = nullptr;
++    ColorParameter* layoutStrokeColor = nullptr;
++    BoolParameter* useCustomLayoutFillColor = nullptr;
++    ColorParameter* layoutFillColor = nullptr;
+ 
+-    Point3DParameter* position;
+-    Point3DParameter* rotation;
++    Point3DParameter* position = nullptr;
++    Point3DParameter* rotation = nullptr;
+ 
+     OwnedArray<SubFixture> subFixturesContainer;
+     OwnedArray<SubFixturePhysicalChannel> physicalChannels;
+diff --git a/Source/Definitions/Fixture/FixtureMapping.h b/Source/Definitions/Fixture/FixtureMapping.h
+index 5dbf53d..468234b 100644
+--- a/Source/Definitions/Fixture/FixtureMapping.h
++++ b/Source/Definitions/Fixture/FixtureMapping.h
+@@ -24,12 +24,12 @@ class FixtureMapping:
+ 
+     String outputInterfaceType = "";
+ 
+-    TargetParameter* outputInterface;
++    TargetParameter* outputInterface = nullptr;
+     IntParameter* subFixtureId;
+     TargetParameter* channelType;
+ 
+     enum MidiType { NOTE, CONTROLCHANGE, PITCHWHEEL, TEXT };
+-    EnumParameter* midiType;
++    EnumParameter* midiType = nullptr;
+     IntParameter* midiChannel;
+     IntParameter* midiPitchOrNumber;
+     Point2DParameter* midiOutputRange7b;
+diff --git a/Source/Definitions/Fixture/FixtureMultiEditor.h b/Source/Definitions/Fixture/FixtureMultiEditor.h
+index b042453..8c362aa 100644
+--- a/Source/Definitions/Fixture/FixtureMultiEditor.h
++++ b/Source/Definitions/Fixture/FixtureMultiEditor.h
+@@ -25,7 +25,7 @@ public:
+ 
+ 	ControllableContainer renamer;
+ 	StringParameter* newName;
+-	Trigger* renameBtn;
++	Trigger* renameBtn = nullptr;
+ 
+ 	ControllableContainer repatcher;
+ 	TargetParameter* targetInterface;
+@@ -33,25 +33,25 @@ public:
+ 	IntParameter* firstAddress;
+ 	IntParameter* adressesInterval;
+ 
+-	Trigger* addPatchBtn;
+-	Trigger* unpatchBtn;
++	Trigger* addPatchBtn = nullptr;
++	Trigger* unpatchBtn = nullptr;
+ 
+ 	ControllableContainer renumberer;
+ 	IntParameter* firstId;
+-	Trigger* renumberBtn;
++	Trigger* renumberBtn = nullptr;
+ 
+ 	ControllableContainer typeChanger;
+ 	TargetParameter* newType;
+-	Trigger* changeTypeBtn;
++	Trigger* changeTypeBtn = nullptr;
+ 
+ 	ControllableContainer positionnerContainer;
+ 	EnumParameter* posAxis;
+-	EnumParameter* posAction;
++	EnumParameter* posAction = nullptr;
+ 	FloatParameter* posValue;
+ 	Point2DParameter* posRange;
+ 	IntParameter* posLayoutId;
+ 	EnumParameter* posLayoutAxis;
+-	Trigger* positionnerBtn;
++	Trigger* positionnerBtn = nullptr;
+ 
+ 	void onControllableFeedbackUpdateInternal(ControllableContainer* cc, Controllable* c);
+ 	void updateDisplay();
+diff --git a/Source/Definitions/Fixture/FixturePatch.h b/Source/Definitions/Fixture/FixturePatch.h
+index 123690c..1826c0f 100644
+--- a/Source/Definitions/Fixture/FixturePatch.h
++++ b/Source/Definitions/Fixture/FixturePatch.h
+@@ -27,8 +27,8 @@ class FixturePatch:
+     Array<int> currentAdresses;
+     TargetParameter* currentInterface;
+ 
+-    TargetParameter* targetInterface;
+-    IntParameter* address;
++    TargetParameter* targetInterface = nullptr;
++    IntParameter* address = nullptr;
+     BaseManager<FixturePatchCorrection> corrections;
+ 
+     bool patchingInProgess = false;
+diff --git a/Source/Definitions/FixtureType/FixtureType.h b/Source/Definitions/FixtureType/FixtureType.h
+index 7548841..0781a04 100644
+--- a/Source/Definitions/FixtureType/FixtureType.h
++++ b/Source/Definitions/FixtureType/FixtureType.h
+@@ -25,9 +25,9 @@ public:
+     String objectType;
+     var objectData;
+     
+-    ColorParameter* layoutStrokeColor;
+-    ColorParameter* layoutFillColor;
+-    FileParameter* layoutIconParameter;
++    ColorParameter* layoutStrokeColor = nullptr;
++    ColorParameter* layoutFillColor = nullptr;
++    FileParameter* layoutIconParameter = nullptr;
+ 
+ 
+     bool useLayoutIcon = false;
+@@ -36,8 +36,8 @@ public:
+     Image layoutContentImage;
+ 
+     IntParameter* templateId;
+-    IntParameter* copyToId;
+-    Trigger* copyTemplateButton;
++    IntParameter* copyToId = nullptr;
++    Trigger* copyTemplateButton = nullptr;
+ 
+     FixtureTypeChannelManager chansManager;
+     FixtureTypeVirtualChannelManager virtualChansManager;
+@@ -45,9 +45,9 @@ public:
+     ControllableContainer presetsCC;
+     FixtureTypePresetManager presets;
+ 
+-    Trigger* importFromGridBtn;
+-    Trigger* exportAllToGridBtn;
+-    Trigger* exportInExistingBtn;
++    Trigger* importFromGridBtn = nullptr;
++    Trigger* exportAllToGridBtn = nullptr;
++    Trigger* exportInExistingBtn = nullptr;
+ 
+     String getTypeString() const override { return objectType; }
+ 
+diff --git a/Source/Definitions/FixtureType/FixtureTypeChannel.h b/Source/Definitions/FixtureType/FixtureTypeChannel.h
+index 5ef2b3b..83dee86 100644
+--- a/Source/Definitions/FixtureType/FixtureTypeChannel.h
++++ b/Source/Definitions/FixtureType/FixtureTypeChannel.h
+@@ -22,21 +22,21 @@ class FixtureTypeChannel:
+     String objectType;
+     var objectData;
+ 
+-    BoolParameter* multiLogicalMode;
+-    TargetParameter* channelType;
++    BoolParameter* multiLogicalMode = nullptr;
++    TargetParameter* channelType = nullptr;
+     // StringParameter* suffix;
+     // StringParameter* idGroupName;
+     IntParameter* subFixtureId;
+-    FloatParameter* defaultValue;
+-    FloatParameter* highlightValue;
++    FloatParameter* defaultValue = nullptr;
++    FloatParameter* highlightValue = nullptr;
+     BoolParameter* killedBySWOP;
+-    BoolParameter* invertOutput;
+-    EnumParameter* resolution;
++    BoolParameter* invertOutput = nullptr;
++    EnumParameter* resolution = nullptr;
+     EnumParameter* fadeOrSnap;
+     IntParameter* dmxDelta;
+     TargetParameter* virtualMaster;
+ 
+-    Point2DParameter* physicalRange;
++    Point2DParameter* physicalRange = nullptr;
+     Automation curve;
+ 
+     BaseManager<FixtureTypeLogicalChannel> logicalChannels;
+diff --git a/Source/Definitions/FixtureType/FixtureTypeLogicalChannel.h b/Source/Definitions/FixtureType/FixtureTypeLogicalChannel.h
+index 9132e04..be25200 100644
+--- a/Source/Definitions/FixtureType/FixtureTypeLogicalChannel.h
++++ b/Source/Definitions/FixtureType/FixtureTypeLogicalChannel.h
+@@ -21,11 +21,11 @@ public BaseItem
+     String objectType;
+     var objectData;
+ 
+-    Point2DParameter* dmxOutputRange;
++    Point2DParameter* dmxOutputRange = nullptr;
+     IntParameter* logicalPriority;
+ 
+     TargetParameter* channelType;
+-    FloatParameter* defaultValue;
++    FloatParameter* defaultValue = nullptr;
+     FloatParameter* highlightValue;
+     BoolParameter* killedBySWOP;
+     EnumParameter* fadeOrSnap;
+diff --git a/Source/Definitions/FixtureType/FixtureTypeVirtualChannel.h b/Source/Definitions/FixtureType/FixtureTypeVirtualChannel.h
+index 9af088f..cadeb1e 100644
+--- a/Source/Definitions/FixtureType/FixtureTypeVirtualChannel.h
++++ b/Source/Definitions/FixtureType/FixtureTypeVirtualChannel.h
+@@ -25,7 +25,7 @@ class FixtureTypeVirtualChannel:
+     // StringParameter* suffix;
+     // StringParameter* idGroupName;
+     IntParameter* subFixtureId;
+-    FloatParameter* defaultValue;
++    FloatParameter* defaultValue = nullptr;
+     FloatParameter* highlightValue;
+     BoolParameter* killedBySWOP;
+     EnumParameter* fadeOrSnap;
+diff --git a/Source/Definitions/Group/Group.h b/Source/Definitions/Group/Group.h
+index 15229a7..0901426 100644
+--- a/Source/Definitions/Group/Group.h
++++ b/Source/Definitions/Group/Group.h
+@@ -22,9 +22,9 @@ public:
+     String objectType;
+     var objectData;
+ 
+-    IntParameter* id;
++    IntParameter* id = nullptr;
+     int registeredId = 0;
+-    StringParameter* userName;
++    StringParameter* userName = nullptr;
+     IntParameter* useAnotherId;
+     void onContainerParameterChangedInternal(Parameter* p);
+     void updateName();
+diff --git a/Source/Definitions/Interface/interfaces/dmx/DMXInterface.h b/Source/Definitions/Interface/interfaces/dmx/DMXInterface.h
+index a0035a5..cd6267b 100644
+--- a/Source/Definitions/Interface/interfaces/dmx/DMXInterface.h
++++ b/Source/Definitions/Interface/interfaces/dmx/DMXInterface.h
+@@ -29,7 +29,7 @@ public:
+ 
+     enum DMXByteOrder { BIT8, MSB, LSB };
+ 
+-    EnumParameter* dmxType;
++    EnumParameter* dmxType = nullptr;
+     std::unique_ptr<DMXDevice> dmxDevice;
+     BoolParameter* dmxConnected;
+ 
+diff --git a/Source/Definitions/Interface/interfaces/midi/MIDIFeedback.h b/Source/Definitions/Interface/interfaces/midi/MIDIFeedback.h
+index d18f3a4..a18fac1 100644
+--- a/Source/Definitions/Interface/interfaces/midi/MIDIFeedback.h
++++ b/Source/Definitions/Interface/interfaces/midi/MIDIFeedback.h
+@@ -21,22 +21,22 @@ public:
+     MIDIInterface* inter = nullptr;
+ 
+     enum FeedbackSource { VFADER, VROTARY, VABOVEBUTTON, VBELOWBUTTON, VBUTTON, ENCODER, GRANDMASTER, BLACKOUT, MIDILOCK, BLIND, HL};
+-    EnumParameter* feedbackSource;
++    EnumParameter* feedbackSource = nullptr;
+     IntParameter* sourceId;
+-    IntParameter* sourcePage;
++    IntParameter* sourcePage = nullptr;
+     IntParameter* sourceCol;
+     IntParameter* sourceRow;
+     IntParameter* sourceNumber;
+     BoolParameter* onlyIfCurrentPage;
+ 
+     enum MidiType { NOTE, CONTROLCHANGE, PITCHWHEEL, TEXT };
+-    EnumParameter* midiType;
++    EnumParameter* midiType = nullptr;
+     IntParameter* channel;
+     IntParameter* pitchOrNumber;
+     Point2DParameter* outputRange7b;
+     Point2DParameter* outputRange14b;
+ 
+-    BoolParameter* differentChannels;
++    BoolParameter* differentChannels = nullptr;
+     IntParameter* onValue;
+     IntParameter* offValue;
+     IntParameter* onLoadedValue;
+diff --git a/Source/Definitions/Interface/interfaces/midi/MIDIInterface.h b/Source/Definitions/Interface/interfaces/midi/MIDIInterface.h
+index 5e313da..8af494b 100644
+--- a/Source/Definitions/Interface/interfaces/midi/MIDIInterface.h
++++ b/Source/Definitions/Interface/interfaces/midi/MIDIInterface.h
+@@ -18,7 +18,7 @@ public:
+     MIDIInterface();
+     ~MIDIInterface();
+ 
+-    MIDIDeviceParameter* deviceParam;
++    MIDIDeviceParameter* deviceParam = nullptr;
+ 
+     MIDIMappingManager mappingManager;
+     MIDIFeedbackManager feedbackManager;
+@@ -27,11 +27,11 @@ public:
+ 
+     BoolParameter* autoAdd;
+ 
+-    IntParameter* numBytes;
++    IntParameter* numBytes = nullptr;
+     ControllableContainer dataContainer;
+ 
+     BoolParameter* enableMidiClock;
+-    IntParameter* PPQN;
++    IntParameter* PPQN = nullptr;
+     double tickDuration;
+ 
+     BoolParameter* enableMidiTimecode;
+diff --git a/Source/Definitions/Interface/interfaces/midi/MIDIMapping.h b/Source/Definitions/Interface/interfaces/midi/MIDIMapping.h
+index a966425..bce2453 100644
+--- a/Source/Definitions/Interface/interfaces/midi/MIDIMapping.h
++++ b/Source/Definitions/Interface/interfaces/midi/MIDIMapping.h
+@@ -18,10 +18,10 @@ public:
+     ~MIDIMapping();
+ 
+     enum MappingMode{ LINEAR, ENCODER };
+-    EnumParameter * mode;
++    EnumParameter * mode = nullptr;
+     
+     enum MidiType { NOTE, CONTROLCHANGE, PITCHWHEEL };
+-    EnumParameter* midiType;
++    EnumParameter* midiType = nullptr;
+     IntParameter* channel;
+     IntParameter* pitchOrNumber;
+ 
+@@ -34,7 +34,7 @@ public:
+     //Point2DParameter* outputRange;
+ 
+     BoolParameter* learnMode;
+-    BoolParameter* learnRange;
++    BoolParameter* learnRange = nullptr;
+     BoolParameter* strictMode;
+ 
+     bool nextInputReinitRange = false;
+diff --git a/Source/Definitions/Interface/interfaces/osc/OSCFeedback.h b/Source/Definitions/Interface/interfaces/osc/OSCFeedback.h
+index 0309b8a..9148978 100644
+--- a/Source/Definitions/Interface/interfaces/osc/OSCFeedback.h
++++ b/Source/Definitions/Interface/interfaces/osc/OSCFeedback.h
+@@ -24,9 +24,9 @@ public:
+     EnumParameter* feedbackType;
+ 
+     enum FeedbackSource { VFADER, VROTARY, VABOVEBUTTON, VBELOWBUTTON, VBUTTON, ENCODER, GRANDMASTER, BLACKOUT, MIDILOCK, BLIND, HL};
+-    EnumParameter* feedbackSource;
++    EnumParameter* feedbackSource = nullptr;
+     IntParameter* sourceId;
+-    IntParameter* sourcePage;
++    IntParameter* sourcePage = nullptr;
+     IntParameter* sourceCol;
+     IntParameter* sourceRow;
+     IntParameter* sourceNumber;
+diff --git a/Source/Definitions/Interface/interfaces/osc/OSCInterface.h b/Source/Definitions/Interface/interfaces/osc/OSCInterface.h
+index 888342c..fee4822 100644
+--- a/Source/Definitions/Interface/interfaces/osc/OSCInterface.h
++++ b/Source/Definitions/Interface/interfaces/osc/OSCInterface.h
+@@ -25,9 +25,9 @@ public:
+ 	bool senderIsConnected;
+ 
+ 	//SEND
+-	BoolParameter* useLocal;
+-	StringParameter* remoteHost;
+-	IntParameter* remotePort;
++	BoolParameter* useLocal = nullptr;
++	StringParameter* remoteHost = nullptr;
++	IntParameter* remotePort = nullptr;
+ 
+ 	void setForceDisabled(bool value);
+ 
+@@ -60,7 +60,7 @@ public:
+ 	BoolParameter* internalFeedbacks;
+ 
+ 	//RECEIVE
+-	IntParameter* localPort;
++	IntParameter* localPort = nullptr;
+ 	BoolParameter* isConnected;
+ 	OSCReceiver receiver;
+ 	OSCSender genericSender;
+diff --git a/Source/Definitions/Interface/interfaces/osc/OSCMapping.h b/Source/Definitions/Interface/interfaces/osc/OSCMapping.h
+index deea46c..d847e9a 100644
+--- a/Source/Definitions/Interface/interfaces/osc/OSCMapping.h
++++ b/Source/Definitions/Interface/interfaces/osc/OSCMapping.h
+@@ -22,7 +22,7 @@ public:
+     Point2DParameter* outputRange;
+ 
+     BoolParameter* learnMode;
+-    BoolParameter* learnRange;
++    BoolParameter* learnRange = nullptr;
+ 
+     bool nextInputReinitRange = false;
+ 
+diff --git a/Source/Definitions/Layout/BKPath/BKPath.h b/Source/Definitions/Layout/BKPath/BKPath.h
+index e10480a..81e85f8 100644
+--- a/Source/Definitions/Layout/BKPath/BKPath.h
++++ b/Source/Definitions/Layout/BKPath/BKPath.h
+@@ -28,7 +28,7 @@ class BKPath:
+         GRID_LR, GRID_RL, GRID_TB, GRID_BT
+     };
+ 
+-    EnumParameter* pathType;
++    EnumParameter* pathType = nullptr;
+     Point2DParameter* position;
+ 
+     Point2DParameter* lineEndPosition;
+@@ -62,9 +62,9 @@ class BKPath:
+     BoolParameter* spreadSubFixtures;
+     Point2DParameter* tilesSize;
+     FloatParameter* textSize;
+-    BoolParameter* overrideStrokeColor;
++    BoolParameter* overrideStrokeColor = nullptr;
+     ColorParameter* strokeColor;
+-    BoolParameter* overrideFillColor;
++    BoolParameter* overrideFillColor = nullptr;
+     ColorParameter* fillColor;
+     StringParameter* customText;
+     EnumParameter* labelPosition;
+diff --git a/Source/Definitions/Layout/Layout.h b/Source/Definitions/Layout/Layout.h
+index 0ea2fb2..8ebc58c 100644
+--- a/Source/Definitions/Layout/Layout.h
++++ b/Source/Definitions/Layout/Layout.h
+@@ -32,9 +32,9 @@ public:
+     HashMap<SubFixture*, std::shared_ptr<Point<float>>> subFixtToPos;
+     CriticalSection isComputing;
+ 
+-    IntParameter* id;
++    IntParameter* id = nullptr;
+     int registeredId = 0;
+-    StringParameter* userName;
++    StringParameter* userName = nullptr;
+     void updateName();
+ 
+     Point2DParameter* dimensionsX;
+@@ -44,7 +44,7 @@ public:
+ 
+     BoolParameter* viewOutput;
+ 
+-    FileParameter* backgroundImageFile;
++    FileParameter* backgroundImageFile = nullptr;
+     Image backgroundImage;
+     FloatParameter* backgroundAlpha;
+     BoolParameter* viewGrid;
+diff --git a/Source/Definitions/Mapper/Mapper.h b/Source/Definitions/Mapper/Mapper.h
+index dc982e6..a00a05f 100644
+--- a/Source/Definitions/Mapper/Mapper.h
++++ b/Source/Definitions/Mapper/Mapper.h
+@@ -26,22 +26,22 @@ public:
+     String objectType;
+     var objectData;
+ 
+-    IntParameter* id;
++    IntParameter* id = nullptr;
+     IntParameter* layerId;
+     int registeredId = 0;
+-    StringParameter* userName;
++    StringParameter* userName = nullptr;
+     void onContainerParameterChangedInternal(Parameter* p);
+     void onControllableFeedbackUpdateInternal(ControllableContainer* cc, Controllable* c);
+     void updateName();
+ 
+-    BoolParameter* isMapperOn;
++    BoolParameter* isMapperOn = nullptr;
+     bool isOn = false;
+ 
+     Trigger* startBtn;
+     Trigger* stopBtn;
+ 
+-    BoolParameter* autoStartAndStop;
+-    FloatParameter* sizeValue;
++    BoolParameter* autoStartAndStop = nullptr;
++    FloatParameter* sizeValue = nullptr;
+     String currentSizeController = "";
+     String nextSizeController = "";
+     float lastSize = 0;
+diff --git a/Source/Definitions/Multiplicator/Multiplicator.h b/Source/Definitions/Multiplicator/Multiplicator.h
+index 48ac53f..17ef5d7 100644
+--- a/Source/Definitions/Multiplicator/Multiplicator.h
++++ b/Source/Definitions/Multiplicator/Multiplicator.h
+@@ -22,7 +22,7 @@ public:
+     String objectType;
+     var objectData;
+ 
+-    FloatParameter* multValue;
++    FloatParameter* multValue = nullptr;
+ 
+     void onContainerParameterChangedInternal(Parameter* p) override;
+     void onControllableFeedbackUpdateInternal(ControllableContainer* cc, Controllable* c) override;
+diff --git a/Source/Definitions/Preset/Preset.h b/Source/Definitions/Preset/Preset.h
+index 928fd25..47fe611 100644
+--- a/Source/Definitions/Preset/Preset.h
++++ b/Source/Definitions/Preset/Preset.h
+@@ -26,16 +26,16 @@ public:
+     String objectType;
+     var objectData;
+ 
+-    IntParameter* id;
++    IntParameter* id = nullptr;
+     int registeredId = 0;
+-    StringParameter* userName;
++    StringParameter* userName = nullptr;
+     void onContainerParameterChangedInternal(Parameter* p);
+     void updateName();
+ 
+     IntParameter* useAnotherId;
+ 
+     TargetParameter* devTypeParam;
+-    EnumParameter* presetType;
++    EnumParameter* presetType = nullptr;
+     BoolParameter* ignoreInPalettes;
+     Trigger* testMeButton;
+     Trigger* reOrderButton;
+diff --git a/Source/Definitions/Programmer/Programmer.h b/Source/Definitions/Programmer/Programmer.h
+index 9c5b865..7ce3487 100644
+--- a/Source/Definitions/Programmer/Programmer.h
++++ b/Source/Definitions/Programmer/Programmer.h
+@@ -25,17 +25,17 @@ public:
+     CommandTiming timing;
+     BaseManager<Command> commands;
+ 
+-    IntParameter* id;
++    IntParameter* id = nullptr;
+     IntParameter* layerId;
+     int registeredId = 0;
+-    StringParameter* userName;
++    StringParameter* userName = nullptr;
+     void onContainerParameterChangedInternal(Parameter* p);
+     void updateName();
+     bool isDeleted = false;
+ 
+     CriticalSection computing;
+ 
+-    EnumParameter* editionMode;
++    EnumParameter* editionMode = nullptr;
+     FloatParameter* releaseTime = nullptr;
+     Trigger* goBtn;
+     Trigger* releaseBtn;
+@@ -43,19 +43,19 @@ public:
+     Trigger* clearAllBtn;
+     Trigger* cleanUnusedCommandsBtn;
+ 
+-    BoolParameter* highlightCurrentCommand;
++    BoolParameter* highlightCurrentCommand = nullptr;
+ 
+     HashMap<SubFixtureChannel*, std::shared_ptr<ChannelValue>> computedValues;
+     HashMap<SubFixtureChannel*, std::shared_ptr<ChannelValue>> activeValues;
+     HashMap<SubFixtureChannel*, Command*> channelToCommand;
+ 
+     ControllableContainer cliContainer;
+-    EnumParameter* cliActionType;
++    EnumParameter* cliActionType = nullptr;
+     EnumParameter* cliParamAType;
+     IntParameter*  cliParamAId;
+     EnumParameter* cliParamBType;
+     IntParameter*  cliParamBId;
+-    Trigger* cliGo;
++    Trigger* cliGo = nullptr;
+     void resetCli();
+     bool userCanPressAction = false;
+     bool userCanPressTargetType = false;
+diff --git a/Source/Definitions/SelectionMaster/SelectionMaster.h b/Source/Definitions/SelectionMaster/SelectionMaster.h
+index 90fcb39..83f266d 100644
+--- a/Source/Definitions/SelectionMaster/SelectionMaster.h
++++ b/Source/Definitions/SelectionMaster/SelectionMaster.h
+@@ -25,24 +25,24 @@ public:
+     String objectType;
+     var objectData;
+ 
+-    IntParameter* id;
++    IntParameter* id = nullptr;
+     IntParameter* layerId;
+     int registeredId = 0;
+-    StringParameter* userName;
++    StringParameter* userName = nullptr;
+     void onContainerParameterChangedInternal(Parameter* p);
+     void onControllableFeedbackUpdateInternal(ControllableContainer* cc, Controllable* c);
+     void updateName();
+ 
+     enum MasterType{SCALE, INHIBIT, OFFSET};
+-    EnumParameter* masterType;
+-    TargetParameter* channelType;
+-    BoolParameter* isSelectionMasterOn;
++    EnumParameter* masterType = nullptr;
++    TargetParameter* channelType = nullptr;
++    BoolParameter* isSelectionMasterOn = nullptr;
+     bool isOn = false;
+ 
+     Trigger* startBtn;
+     Trigger* stopBtn;
+-    BoolParameter* autoStartAndStop;
+-    FloatParameter* sizeValue;
++    BoolParameter* autoStartAndStop = nullptr;
++    FloatParameter* sizeValue = nullptr;
+     String currentSizeController = "";
+     String nextSizeController = "";
+     float lastSize = 0;
+diff --git a/Source/Definitions/Stamp/Stamp.h b/Source/Definitions/Stamp/Stamp.h
+index e1e63ea..1e72a17 100644
+--- a/Source/Definitions/Stamp/Stamp.h
++++ b/Source/Definitions/Stamp/Stamp.h
+@@ -31,15 +31,15 @@ public:
+     String objectType;
+     var objectData;
+ 
+-    IntParameter* id;
++    IntParameter* id = nullptr;
+     IntParameter* layerId;
+     int registeredId = 0;
+-    StringParameter* userName;
++    StringParameter* userName = nullptr;
+     void onContainerParameterChangedInternal(Parameter* p);
+     void onControllableFeedbackUpdateInternal(ControllableContainer* cc, Controllable* c);
+     void updateName();
+ 
+-    NDIDeviceParameter* ndiParam;
++    NDIDeviceParameter* ndiParam = nullptr;
+     NDIInputDevice* ndiDevice = nullptr;
+ 
+     CriticalSection imageLock;
+@@ -58,22 +58,22 @@ public:
+     Point2DParameter* videoPosition;
+     Point2DParameter* videoSize;
+     // every selected subfixture takes the average colour of the whole frame (no layout needed)
+-    BoolParameter* averageColour;
++    BoolParameter* averageColour = nullptr;
+     Colour averagePixel;
+     FloatParameter* smoothing; // seconds, exponential, 0 = off (owner: NDI colours flicker)
+     juce::CriticalSection smoothLock;
+     std::map<std::pair<SubFixtureChannel*, StampMapping*>, std::pair<float, double>> smoothState; // value, last ms
+     void computeAveragePixel();
+ 
+-    BoolParameter* isStampOn;
++    BoolParameter* isStampOn = nullptr;
+     bool isOn = false;
+     bool isFlashing = false;
+     bool isSwopping = false;
+ 
+     Trigger* startBtn;
+     Trigger* stopBtn;
+-    BoolParameter* autoStartAndStop;
+-    FloatParameter* sizeValue;
++    BoolParameter* autoStartAndStop = nullptr;
++    FloatParameter* sizeValue = nullptr;
+     FloatParameter* flashValue;
+ 
+     String currentSizeController = "";
+diff --git a/Source/Definitions/Stamp/StampMapping.h b/Source/Definitions/Stamp/StampMapping.h
+index 57f5408..a3b5a04 100644
+--- a/Source/Definitions/Stamp/StampMapping.h
++++ b/Source/Definitions/Stamp/StampMapping.h
+@@ -25,7 +25,7 @@ class StampMapping:
+     enum PixelVal {R, G, B, Luma};
+     EnumParameter* pixelVal;
+ 
+-    EnumParameter* stampMode;
++    EnumParameter* stampMode = nullptr;
+     TargetParameter* paramType;
+     FloatParameter* baseValue;
+ 
+diff --git a/Source/Definitions/TimingPreset/TimingPreset.h b/Source/Definitions/TimingPreset/TimingPreset.h
+index 9f4b46f..9b3078c 100644
+--- a/Source/Definitions/TimingPreset/TimingPreset.h
++++ b/Source/Definitions/TimingPreset/TimingPreset.h
+@@ -25,23 +25,23 @@ public:
+     String objectType;
+     var objectData;
+ 
+-    IntParameter* id;
++    IntParameter* id = nullptr;
+     int registeredId = 0;
+-    StringParameter* userName;
++    StringParameter* userName = nullptr;
+     void onContainerParameterChangedInternal(Parameter* p);
+     void updateName();
+ 
+     IntParameter* useAnotherId;
+ 
+-    FloatParameter* fadeFrom;
+-    FloatParameter* delayFrom;
+-    FloatParameter* delayTo;
++    FloatParameter* fadeFrom = nullptr;
++    FloatParameter* delayFrom = nullptr;
++    FloatParameter* delayTo = nullptr;
+     BoolParameter* symmetryDelay;
+     BoolParameter* randomizeDelay;
+ 
+-    BoolParameter* thruDelay;
+-    BoolParameter* thruFade;
+-    FloatParameter* fadeTo;
++    BoolParameter* thruDelay = nullptr;
++    BoolParameter* thruFade = nullptr;
++    FloatParameter* fadeTo = nullptr;
+     BoolParameter* symmetryFade;
+     BoolParameter* randomizeFade;
+ 
+diff --git a/Source/Definitions/Tracker/Tracker.h b/Source/Definitions/Tracker/Tracker.h
+index 7cc56c7..62e41d9 100644
+--- a/Source/Definitions/Tracker/Tracker.h
++++ b/Source/Definitions/Tracker/Tracker.h
+@@ -26,27 +26,27 @@ public:
+     String objectType;
+     var objectData;
+ 
+-    IntParameter* id;
++    IntParameter* id = nullptr;
+     IntParameter* layerId;
+     int registeredId = 0;
+-    StringParameter* userName;
++    StringParameter* userName = nullptr;
+     void onContainerParameterChangedInternal(Parameter* p);
+     void onControllableFeedbackUpdateInternal(ControllableContainer* cc, Controllable* c);
+     void updateName();
+ 
+-    BoolParameter* isTrackerOn;
++    BoolParameter* isTrackerOn = nullptr;
+     bool isOn = false;
+ 
+     Trigger* startBtn;
+     Trigger* stopBtn;
+ 
+-    BoolParameter* autoStartAndStop;
+-    FloatParameter* sizeValue;
++    BoolParameter* autoStartAndStop = nullptr;
++    FloatParameter* sizeValue = nullptr;
+     String currentSizeController = "";
+     String nextSizeController = "";
+     float lastSize = 0;
+ 
+-    Point3DParameter* targetPosition;
++    Point3DParameter* targetPosition = nullptr;
+     CommandSelectionManager selection;
+ 
+     HashMap<SubFixtureChannel*, float> chanToVal;
+diff --git a/Source/UI/DMXChannelView.h b/Source/UI/DMXChannelView.h
+index 64dc774..6924d53 100644
+--- a/Source/UI/DMXChannelView.h
++++ b/Source/UI/DMXChannelView.h
+@@ -64,7 +64,7 @@ public:
+     //std::unique_ptr<BoolButtonToggleUI> testingUI;
+     std::unique_ptr<FloatSliderUI> flashValue;
+ 
+-    BKEngine* engine;
++    BKEngine* engine = nullptr;
+ 
+     ComboBox dmxList;
+     OwnedArray<DMXChannelItem> channelItems;
+@@ -72,7 +72,7 @@ public:
+     int lastClickedId = 0;
+     int keyboardStartSelection = 0;
+ 
+-    DMXInterface* currentInterface;
++    DMXInterface* currentInterface = nullptr;
+ 
+     void resized() override;
+ 
+diff --git a/Source/UI/Encoders.h b/Source/UI/Encoders.h
+index 097f936..673c3b3 100644
+--- a/Source/UI/Encoders.h
++++ b/Source/UI/Encoders.h
+@@ -59,8 +59,8 @@ public:
+     Array<ChannelFamily*> selectedFilters;
+     Array<ChannelType*> channels;
+ 
+-    BoolParameter* paramHighLight; BoolButtonToggleUI* btnHighLight;
+-    BoolParameter* paramBlind; BoolButtonToggleUI* btnBlind;
++    BoolParameter* paramHighLight = nullptr; BoolButtonToggleUI* btnHighLight;
++    BoolParameter* paramBlind = nullptr; BoolButtonToggleUI* btnBlind;
+     Trigger* paramMode; TriggerUI* btnMode;
+     Trigger* paramEncoderRange; TriggerUI* btnEncoderRange;
+     Trigger* paramNumbersOrNames; TriggerUI* btnNumbersOrNames;
+diff --git a/Source/UI/InputPanel.h b/Source/UI/InputPanel.h
+index c91edc6..7b7342a 100644
+--- a/Source/UI/InputPanel.h
++++ b/Source/UI/InputPanel.h
+@@ -70,10 +70,10 @@ public:
+     Trigger* paramDelete; TriggerButtonUI* btnDelete;
+     Trigger* paramAssistant; TriggerButtonUI* btnAssistant;
+ 
+-    BoolParameter* paramBlackOut; BoolButtonToggleUI* btnBlackout;
++    BoolParameter* paramBlackOut = nullptr; BoolButtonToggleUI* btnBlackout;
+     BoolParameter* paramInLock; BoolButtonToggleUI* btnInLock;
+ 
+-    FloatParameter* paramGrandMaster; FloatSliderUI* sliderGrandMaster;
++    FloatParameter* paramGrandMaster = nullptr; FloatSliderUI* sliderGrandMaster;
+ 
+     void paint (juce::Graphics&) override;
+     void resized() override;
+diff --git a/Source/UI/LayoutViewer.h b/Source/UI/LayoutViewer.h
+index 9a1374c..51f84fb 100644
+--- a/Source/UI/LayoutViewer.h
++++ b/Source/UI/LayoutViewer.h
+@@ -38,7 +38,7 @@ public:
+     ToggleButton viewCoords;
+     TextButton exportBtn;
+ 
+-    BKEngine* engine;
++    BKEngine* engine = nullptr;
+ 
+     ClicAction currentMouseAction = CLIC_NOACTION;
+     BKPath* currentMousePath = nullptr;
+diff --git a/Source/UI/VirtualButtons/VirtualButton.h b/Source/UI/VirtualButtons/VirtualButton.h
+index 0b826ba..7511bf7 100644
+--- a/Source/UI/VirtualButtons/VirtualButton.h
++++ b/Source/UI/VirtualButtons/VirtualButton.h
+@@ -25,16 +25,16 @@ public:
+     enum ButtonStatus{BTN_UNASSIGNED, BTN_ON, BTN_OFF, BTN_ON_LOADED, BTN_OFF_LOADED, BTN_GENERIC, BTN_CURRENTCUE, BTN_LOADEDCUE};
+     ButtonStatus currentStatus;
+ 
+-    IntParameter * pageNumber;
+-    IntParameter * rowNumber;
+-    IntParameter * colNumber;
+-    StringParameter * customText;
+-    BoolParameter * customColorEnabled;
++    IntParameter * pageNumber = nullptr;
++    IntParameter * rowNumber = nullptr;
++    IntParameter * colNumber = nullptr;
++    StringParameter * customText = nullptr;
++    BoolParameter * customColorEnabled = nullptr;
+     ColorParameter * customColor;
+ 
+-    EnumParameter * targetType;
++    EnumParameter * targetType = nullptr;
+     IntParameter * targetId;
+-    EnumParameter * cuelistAction;
++    EnumParameter * cuelistAction = nullptr;
+     EnumParameter * effectAction;
+     EnumParameter* carouselAction;
+     EnumParameter* mapperAction;
+diff --git a/Source/UI/VirtualFaders/VirtualFaderButton.h b/Source/UI/VirtualFaders/VirtualFaderButton.h
+index f6150c5..18279fd 100644
+--- a/Source/UI/VirtualFaders/VirtualFaderButton.h
++++ b/Source/UI/VirtualFaders/VirtualFaderButton.h
+@@ -27,11 +27,11 @@ public:
+     enum ButtonStatus { BTN_UNASSIGNED, BTN_ON, BTN_OFF, BTN_ON_LOADED, BTN_OFF_LOADED, BTN_GENERIC, BTN_CURRENTCUE, BTN_LOADEDCUE};
+     ButtonStatus currentStatus;
+ 
+-    EnumParameter * targetType;
++    EnumParameter * targetType = nullptr;
+     IntParameter * targetId;
+     StringParameter* customText;
+ 
+-    EnumParameter * cuelistAction;
++    EnumParameter * cuelistAction = nullptr;
+     EnumParameter * effectAction;
+     EnumParameter* carouselAction;
+     EnumParameter* mapperAction;
+diff --git a/Source/UI/VirtualFaders/VirtualFaderCol.h b/Source/UI/VirtualFaders/VirtualFaderCol.h
+index 38925fc..70bbe2d 100644
+--- a/Source/UI/VirtualFaders/VirtualFaderCol.h
++++ b/Source/UI/VirtualFaders/VirtualFaderCol.h
+@@ -47,10 +47,10 @@ public:
+     String objectType;
+     var objectData;
+ 
+-    IntParameter * pageNumber;
+-    IntParameter * colNumber;
++    IntParameter * pageNumber = nullptr;
++    IntParameter * colNumber = nullptr;
+ 
+-    EnumParameter * targetType;
++    EnumParameter * targetType = nullptr;
+     IntParameter * targetId;
+ 
+     BaseManagerSlider rotaries;
+diff --git a/Source/UI/VirtualFaders/VirtualFaderSlider.h b/Source/UI/VirtualFaders/VirtualFaderSlider.h
+index a4b3fd0..8515fe3 100644
+--- a/Source/UI/VirtualFaders/VirtualFaderSlider.h
++++ b/Source/UI/VirtualFaders/VirtualFaderSlider.h
+@@ -27,12 +27,12 @@ public:
+     bool isFader = false;
+     int validIncrementIndex = 0;
+ 
+-    EnumParameter * targetType;
++    EnumParameter * targetType = nullptr;
+     IntParameter * targetId;
+     StringParameter* customText;
+-    EnumParameter * cuelistAction;
+-    EnumParameter * effectAction;
+-    EnumParameter* carouselAction;
++    EnumParameter * cuelistAction = nullptr;
++    EnumParameter * effectAction = nullptr;
++    EnumParameter* carouselAction = nullptr;
+     EnumParameter* mapperAction;
+     EnumParameter* trackerAction;
+     FloatParameter* maxSpeed;

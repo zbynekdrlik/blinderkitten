@@ -11,9 +11,9 @@ import pathlib
 import re
 import sys
 
-MEMBER = re.compile(r"^([ \t]*(?:[\w:<>,]+)\s*\*\s*(\w+))(\s*;)", re.M)
+MEMBER = re.compile(r"^([ \t]*(?:[\w:<>,]+)\s*\*\s*(\w+))(\s*;)", re.MULTILINE)
 CALLBACK = re.compile(r"^void \w+::(?:onContainerParameterChanged|onControllableFeedbackUpdate|parameterValueChanged)"
-                      r"\w*\([^)]*\)[^{;]*\{", re.M)
+                      r"\w*\([^)]*\)[^{;]*\{", re.MULTILINE)
 
 
 def bodies(source):
