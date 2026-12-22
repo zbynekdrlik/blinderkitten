@@ -33,6 +33,22 @@ Gotcha: BlinderKitten does not clamp a negative intensity to 0. A negative
 value outputs full brightness. Make short pulses with a drawn curve, never
 with a negative base value.
 
+## `bk_live.py`: fast edits of the running show
+
+Runs on the show PC next to `bk_mcp.py` (BK with MCP enabled). Objects are named by ID, by name or by
+a part of the name. `python bk_live.py -h` lists all commands.
+
+```
+python bk_live.py find pastor
+python bk_live.py show cue farby "fialova"
+python bk_live.py colour farby "fialova" 1 "0.55,0,1" --go
+python bk_live.py fade effect "led dychanie" 1 1.5
+python bk_live.py dmx 1 13-18
+python bk_live.py save fialova
+```
+
+CI runs every command on a real BlinderKitten (`bk_regress.py live`).
+
 ## `test/`: check effects without touching the lights
 
 1. `mk_loopback.py show.olga TEST.olga` makes a copy whose Art-Net goes to

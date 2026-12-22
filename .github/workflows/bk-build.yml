@@ -7,9 +7,9 @@ name: BlinderKitten build
 
 on:
   push:
-    paths: ["bk-patch/**", ".github/workflows/bk-build.yml", "tools/test/bk_regress.py", "tools/bk_mcp.py"]
+    paths: ["bk-patch/**", ".github/workflows/bk-build.yml", "tools/test/bk_regress.py", "tools/bk_mcp.py", "tools/bk_live.py"]
   pull_request:
-    paths: ["bk-patch/**", ".github/workflows/bk-build.yml", "tools/test/bk_regress.py", "tools/bk_mcp.py"]
+    paths: ["bk-patch/**", ".github/workflows/bk-build.yml", "tools/test/bk_regress.py", "tools/bk_mcp.py", "tools/bk_live.py"]
   workflow_dispatch:
     inputs:
       artifacts_run:
@@ -342,6 +342,14 @@ jobs:
           set -euo pipefail
           python tools/test/bk_regress.py settings "$APPDATA/BlinderKitten/BlinderKitten.settings" --mcp
           python tools/test/bk_regress.py features run/patched/BlinderKitten.exe run/show.olga
+
+      - name: Live edit toolkit, every command on the running BK (#26)
+        if: ${{ !cancelled() && steps.shows.outcome == 'success' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          python tools/test/bk_regress.py settings "$APPDATA/BlinderKitten/BlinderKitten.settings" --mcp
+          python tools/test/bk_regress.py live run/patched/BlinderKitten.exe run/show.olga
 
       - name: Pass-through outputs added over MCP survive a restart (#27)
         if: ${{ !cancelled() && steps.shows.outcome == 'success' }}

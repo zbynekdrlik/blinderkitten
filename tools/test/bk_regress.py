@@ -17,6 +17,7 @@ unpatched build and once with ours, then compare the two recordings.
     bk_regress.py phase <BlinderKitten.exe> <show.olga>
     bk_regress.py glide <BlinderKitten.exe> <show.olga>
     bk_regress.py midi-quit <BlinderKitten.exe> <show.olga>
+    bk_regress.py live <BlinderKitten.exe> <show.olga>
     bk_regress.py features <BlinderKitten.exe> <show.olga>
     bk_regress.py thru <BlinderKitten.exe> <show.olga> <out.olga>
 
@@ -56,6 +57,8 @@ phase checks that effects follow the tap-tempo beat (#31): two effects are tappe
 
 glide taps the tempo while two effects of 4 beats per cycle run: neither may jump or restart, and
 one cycle later both must stand on the tapped beat, the first tap being beat 1 (#36).
+
+live runs every editing command of tools/bk_live.py on the running BK and reads the saved show back (#26).
 
 midi-quit closes BK while pads of a virtual MIDI controller are pressed; BK must exit with code 0
 (#30: the MIDI thread used panels that the close had already deleted).
@@ -471,7 +474,8 @@ class VirtualMidi:
         ct, mm = self.ct, self.ct.WinDLL("winmm")
 
         class Caps(ct.Structure):
-            _fields_ = [("mid", ct.c_uint16), ("pid", ct.c_uint16), ("version", ct.c_uint32),
+            _fields_ = [  # noqa: RUF012
+                        ("mid", ct.c_uint16), ("pid", ct.c_uint16), ("version", ct.c_uint32),
                         ("name", ct.c_wchar * 32), ("support", ct.c_uint32)]
         mm.midiInMessage.argtypes = [ct.c_void_p, ct.c_uint32, ct.c_void_p, ct.c_void_p]
         for i in range(mm.midiInGetNumDevs()):
@@ -935,6 +939,131 @@ def features_check(exe, show):
         proc.wait()
 
 
+def live_check(exe, show):
+    """Every editing command of tools/bk_live.py on the running BK, read back from the saved show (#26)."""
+    sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
+    import bk_live
+    import bk_mcp
+    here = os.path.dirname(os.path.abspath(show))
+    live_show = os.path.join(here, "show_live.olga")
+    with open(show, encoding="utf-8") as f:
+        doc = json.load(f)
+    with open(live_show, "w", encoding="utf-8") as f:
+        json.dump(doc, f, ensure_ascii=False)
+    socks = open_sockets()
+    result = {}
+    proc = launch(exe, live_show)
+
+    def run(*args, code=0):
+        print("bk_live", *args, flush=True)
+        if bk_live.main([str(a) for a in args]) != code:
+            raise SystemExit(f"bk_live {args}: expected exit code {code}")
+
+    try:
+        wait_for_output(socks, proc)
+        collect(socks, 5.0)
+        with open(bk_mcp.default_token_file(), encoding="utf-8") as f:
+            client = bk_mcp.Client(f.read().strip()).connect()
+        cuelist = create(client, find(client, "Cuelist", address="/cuelist")["handle"], "", "")
+        for name, value in (("ID", 900), ("Name", "CI live")):
+            set_param(client, cuelist, name, value)
+        cues = children(client, cuelist)["Cues"]["handle"]
+        command = {"type": "Command", "niceName": "CI red", "containers": {
+            "selections": {"items": [{"type": "BaseItem", "parameters": [
+                {"controlAddress": "/targetType", "value": "Group"}, {"controlAddress": "/id", "value": 21}]}]},
+            "values": {"items": [{"type": "BaseItem", "parameters": [
+                {"controlAddress": "/channelType", "value": f"/color/channelTypes/{c}"},
+                {"controlAddress": "/value", "value": 0.1}]} for c in ("red", "green", "blue")]}}}
+        data = {"items": [{"type": "Cue", "niceName": name, "parameters": [{"controlAddress": "/id", "value": i}],
+                           "containers": {"commands": {"items": [command]}}}
+                          for i, name in ((1.0, "prva"), (2.0, "druha"), (3.0, "tretia"))]}
+        m = client.call("organic_inspect", {"handle": cues})
+        client.call("bk_configure", {"handle": cues, "revision": m["revision"], "data": data})
+        for kind, address in (("effect", "/effect"), ("stamp", "/stamp")):
+            item = create(client, find(client, kind, address=address)["handle"], "", "")
+            for name, value in (("ID", 900), ("Name", f"CI {kind}")):
+                set_param(client, item, name, value)
+        button = create(client, find(client, "VirtualButton", address="/virtualButton")["handle"], "", "")
+        for name, value in (("Page number", 9), ("Target ID", 900), ("Cuelist action", "Load and Go"), ("Cue ID", 3)):
+            set_param(client, button, name, value)
+        time.sleep(1.0)
+
+        run("find", "ci live")
+        run("show", "cue", "ci live", "druha")
+        run("colour", "ci live", "druha", 1, "1,0,0.5")
+        run("colour", "ci live", "prva", 1, "#ff0000", "--to", "#0000ff", "--go")
+        run("colour", "ci live", "prva", 1, "#00ff00", code=1)  # a gradient without its end
+        run("colour", "ci live", "druha", 1, "0,0,0,1", code=1)  # no white in the command
+        run("fade", "cue", "ci live", "druha", 3)
+        run("rename", "cue", "ci live", "druha", "stvrta")
+        run("reorder", "ci live", "tretia", 1, code=1)
+        run("reorder", "ci live", "tretia", 1.5)
+        run("autostart", "cuelist", "ci live", "off")
+        run("off", "ci live")
+        for kind in ("effect", "stamp"):
+            run("size", kind, f"ci {kind}", 0.4)
+            run("fade", kind, f"ci {kind}", 1, 1.5)
+            run("autostart", kind, f"ci {kind}", "off")
+            run("start", kind, f"ci {kind}")
+            run("stop", kind, f"ci {kind}")
+            run("rename", kind, f"ci {kind}", f"CI {kind} novy")
+        run("set", "effect", "ci effect novy", "Layer", 7)
+        run("save", "ci", "--show", show + ".missing", "--backups", here, code=1)
+        run("save", "ci", "--show", live_show, "--backups", here)
+        run("save", "ci", "--show", live_show, "--backups", here, code=1)  # never over an older backup
+    except BaseException:
+        bk_state(proc, "live")
+        raise
+    finally:
+        proc.kill()
+        proc.wait()
+
+    with open(live_show, encoding="utf-8") as f:
+        saved = json.load(f)
+    with open(os.path.join(here, "show_live.before-ci.olga"), encoding="utf-8") as f:
+        if json.load(f) != doc:
+            raise SystemExit("the backup is not the show from before the change")
+
+    def params(item):
+        return {p["controlAddress"]: p["value"] for p in item.get("parameters", [])}
+
+    def item_900(kind):
+        return next(i for i in saved[kind]["items"] if params(i).get("/id") == 900)
+
+    cues = item_900("cuelist")["containers"]["cues"]["items"]
+    result["cues"] = [(params(c)["/id"], c["niceName"]) for c in cues]
+
+    def levels(cue):
+        values = cue["containers"]["commands"]["items"][0]["containers"]["values"]["items"]
+        return [(params(v).get("/value", 0), params(v).get("/valueTo") if params(v).get("/thru") else None)
+                for v in values]
+    result["colour"] = levels(cues[2])
+    result["gradient"] = levels(cues[0])
+    result["fades"] = [params(cues[2]["containers"]["timing"]).get(a) for a in ("/htpInFade", "/htpOutFade", "/ltpFade")]
+    for kind in ("effect", "stamp"):
+        p = params(item_900(kind))
+        result[kind] = [p.get(a) for a in ("/name", "/size", "/fadeIn", "/fadeOut", "/autoStartStop")]
+    result["layer"] = params(item_900("effect")).get("/layer")
+    result["button"] = [params(b).get("/cueID") for b in saved["virtualButton"]["items"]
+                          if params(b).get("/targetID") == 900]
+    want = {"cues": [(1.0, "prva"), (1.5, "tretia"), (2.0, "stvrta")],
+            "colour": [(1.0, None), (0.0, None), (0.5, None)],
+            "gradient": [(1.0, 0.0), (0.0, 0.0), (0.0, 1.0)],
+            "fades": [3.0, 3.0, 3.0],
+            "effect": ["CI effect novy", 0.4, 1.0, 1.5, False],
+            "stamp": ["CI stamp novy", 0.4, 1.0, 1.5, False],
+            "layer": 7, "button": [1.5]}
+    bad = {}
+    for key, value in want.items():
+        got = json.loads(json.dumps(result[key]), parse_float=lambda x: round(float(x), 4))
+        print(f"  {key}: {got}", flush=True)
+        if got != json.loads(json.dumps(value)):
+            bad[key] = got
+    if bad:
+        raise SystemExit(f"the saved show differs from what bk_live set: {bad}")
+    return 0
+
+
 def thru_check(exe, show, out):
     sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
     import bk_mcp
@@ -1032,6 +1161,8 @@ def main(argv):
         return restart_check(argv[1], argv[2])
     if cmd == "phase":
         return phase_check(argv[1], argv[2])
+    if cmd == "live":
+        return live_check(argv[1], argv[2])
     if cmd == "midi-quit":
         return midi_quit_check(argv[1], argv[2])
     if cmd == "glide":
