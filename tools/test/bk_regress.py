@@ -967,6 +967,8 @@ def chase_check(exe, show, cuelist=78, beat=0.5, taps=9, tol=0.08, run=25.0):
         set_param(client, options, "Speed", 90)
         set_param(client, options, "Step per hits", 1)
         tap = children(client, options)["Tap tempo"]["handle"]
+        osc.sendto(osc_message("/cuelist/11/go"), OSC_ADDR)  # Farby: without a colour the LED bars stay dark
+        collect(socks, 4.0)
         osc.sendto(osc_message(f"/cuelist/{cuelist}/go"), OSC_ADDR)
         collect(socks, 1.3)
         tapped, first = [], time.perf_counter()
@@ -985,6 +987,9 @@ def chase_check(exe, show, cuelist=78, beat=0.5, taps=9, tol=0.08, run=25.0):
         off = [((t - beat_one) / beat + 0.5) % 1.0 - 0.5 for t in steps]
         speed = children(client, options)["Speed"]["value"]
         print(f"CHASE: {len(steps)} steps in {run:.0f} s, tapped {run / beat:.0f}, speed {speed:.1f} per minute", flush=True)
+        moving = {f"{p}/{u}": sum(h - lo > 5 for lo, h in zip(*e[:2]))
+                  for (p, u), f in frames.items() for e in envelope([(p, u, d) for _, d in f]).values()}
+        print(f"CHASE: channels that move, by port and universe: {moving}", flush=True)
         if not off:
             raise SystemExit("the chaser made no step: nothing to check")
         parts = [off[i * len(off) // 5:(i + 1) * len(off) // 5] or [9.0] for i in range(5)]
