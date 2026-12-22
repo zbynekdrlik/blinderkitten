@@ -1,0 +1,21 @@
+diff --git a/app/CrashHandler.cpp b/app/CrashHandler.cpp
+index 7c5c53e..9d9230a 100644
+--- a/app/CrashHandler.cpp
++++ b/app/CrashHandler.cpp
+@@ -70,7 +70,15 @@ void CrashDumpUploader::handleCrash(int e)
+ {
+ 	// During quit the engine is already deleted: nothing to recover, and reading it here
+ 	// turned the real fault into a second one inside this handler (quit crash 0xc0000005).
+-	if (Engine::mainEngine == nullptr) return;
++	// The message thread may be deleting it right now while another thread crashed, so "not null"
++	// is not enough: only dump the original fault then.
++	Engine* engine = Engine::mainEngine;
++	if (engine == nullptr || engine->isClearing)
++	{
++		File folder = File::getSpecialLocation(File::userDocumentsDirectory);
++		createDumpAndStrackTrace(e, folder.getChildFile("crashlog_quit.dmp"), folder.getChildFile("crashlog_quit.txt"));
++		return;
++	}
+ 
+ 	//create recovered file 
+ 	File f = Engine::mainEngine->getFile();

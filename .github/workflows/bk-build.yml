@@ -7,15 +7,20 @@ name: BlinderKitten build
 
 on:
   push:
-    paths: ["bk-patch/**", ".github/workflows/bk-build.yml", "tools/test/bk_regress.py", "tools/bk_mcp.py"]
+    paths: ["bk-patch/**", ".github/workflows/bk-build.yml", "tools/test/bk_regress.py", "tools/bk_mcp.py", "tools/bk_live.py"]
   pull_request:
-    paths: ["bk-patch/**", ".github/workflows/bk-build.yml", "tools/test/bk_regress.py", "tools/bk_mcp.py"]
+    paths: ["bk-patch/**", ".github/workflows/bk-build.yml", "tools/test/bk_regress.py", "tools/bk_mcp.py", "tools/bk_live.py"]
   workflow_dispatch:
     inputs:
       artifacts_run:
         description: "Run id whose build artifacts to test (skips the 50 min builds); empty = build"
         required: false
         default: ""
+      skip_compare:
+        description: "Manual runs only: leave out the 30 min DMX comparison with the baseline"
+        type: boolean
+        required: false
+        default: false
 
 env:
   BK_TAG: 1.0.1b99
@@ -210,11 +215,13 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          mkdir -p "$APPDATA/BlinderKitten"
           python tools/test/mk_loopback.py run/NewLevelChurch_v4.olga run/show.olga
           python tools/bk_startup.py run/show.olga run/show_startup.olga 10
           python tools/test/bk_regress.py go-tasks run/show_startup.olga run/show_restart.olga 10 11-11 22-24
 
       - name: Record the baseline
+        if: ${{ !inputs.skip_compare }}
         shell: bash
         run: |
           set -euo pipefail
@@ -223,6 +230,7 @@ jobs:
           python tools/test/bk_regress.py record run/baseline/BlinderKitten.exe run/show.olga run/baseline.json
 
       - name: Record the patched build
+        if: ${{ !inputs.skip_compare }}
         shell: bash
         run: |
           set -euo pipefail
@@ -230,6 +238,7 @@ jobs:
           python tools/test/bk_regress.py record run/patched/BlinderKitten.exe run/show.olga run/patched.json
 
       - name: Same DMX output as the baseline
+        if: ${{ !inputs.skip_compare }}
         shell: bash
         run: python tools/test/bk_regress.py compare run/baseline.json run/patched.json
 
@@ -301,6 +310,44 @@ jobs:
           python tools/test/bk_regress.py settings "$APPDATA/BlinderKitten/BlinderKitten.settings" --mcp
           python tools/test/bk_regress.py phase run/patched/BlinderKitten.exe run/show.olga
 
+      - name: Tapping the tempo lets running effects glide onto the beat (#36)
+        if: ${{ !cancelled() && steps.shows.outcome == 'success' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          python tools/test/bk_regress.py settings "$APPDATA/BlinderKitten/BlinderKitten.settings" --mcp
+          python tools/test/bk_regress.py glide run/patched/BlinderKitten.exe run/show.olga
+
+      - name: Virtual MIDI driver (loopMIDI)
+        if: ${{ !cancelled() && steps.shows.outcome == 'success' }}
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          # address and hash: winget manifest TobiasErichsen.loopMIDI 1.0.16.27
+          $zip = "$env:RUNNER_TEMP\loopmidi.zip"
+          Invoke-WebRequest "https://www.tobias-erichsen.de/wp-content/uploads/2020/01/loopMIDISetup_1_0_16_27.zip" -OutFile $zip
+          $hash = (Get-FileHash $zip -Algorithm SHA256).Hash
+          if ($hash -ne "975399EB76E2C5A1D553ECD8975AB361261CCAB8FD9412B8060B19877CB4E0D5") { throw "loopMIDI hash is $hash" }
+          Expand-Archive $zip "$env:RUNNER_TEMP\loopmidi"
+          $p = Start-Process "$env:RUNNER_TEMP\loopmidi\loopMIDISetup.exe" "/install /quiet /norestart" -Wait -PassThru
+          if ($p.ExitCode -notin 0, 3010) { throw "loopMIDI install failed: $($p.ExitCode)" }
+          # the server image has the audio services off; Windows lists MIDI devices only with them
+          foreach ($s in "AudioEndpointBuilder", "Audiosrv") {
+            Set-Service $s -StartupType Automatic
+            Start-Service $s
+          }
+          Get-Service AudioEndpointBuilder, Audiosrv | Format-Table Name, Status
+          Get-PnpDevice -Class MEDIA -ErrorAction SilentlyContinue | Format-Table Status, FriendlyName
+          Get-Item "$env:SystemRoot\System32\teVirtualMIDI64.dll" | Format-List FullName, Length
+
+      - name: Pads pressed while BK closes do not crash it (#30)
+        if: ${{ !cancelled() && steps.shows.outcome == 'success' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          python tools/test/bk_regress.py settings "$APPDATA/BlinderKitten/BlinderKitten.settings" --mcp
+          python tools/test/bk_regress.py midi-quit run/patched/BlinderKitten.exe run/show.olga
+
       - name: Stamp button and sACN sources (#20, #27)
         if: ${{ !cancelled() && steps.shows.outcome == 'success' }}
         shell: bash
@@ -308,6 +355,14 @@ jobs:
           set -euo pipefail
           python tools/test/bk_regress.py settings "$APPDATA/BlinderKitten/BlinderKitten.settings" --mcp
           python tools/test/bk_regress.py features run/patched/BlinderKitten.exe run/show.olga
+
+      - name: Live edit toolkit, every command on the running BK (#26)
+        if: ${{ !cancelled() && steps.shows.outcome == 'success' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          python tools/test/bk_regress.py settings "$APPDATA/BlinderKitten/BlinderKitten.settings" --mcp
+          python tools/test/bk_regress.py live run/patched/BlinderKitten.exe run/show.olga
 
       - name: Pass-through outputs added over MCP survive a restart (#27)
         if: ${{ !cancelled() && steps.shows.outcome == 'success' }}

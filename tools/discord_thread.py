@@ -42,6 +42,7 @@ BOT_ID = "1572692720793813114"  # the shared bot (airuleset#1368 / #1377)
 API = "https://discord.com/api/v10"
 USER_AGENT = "DiscordBot (blinderkitten, 1)"
 STATE = Path(os.environ.get("XDG_STATE_HOME", Path.home() / ".local" / "state")) / "blinderkitten" / "discord-last-id"
+REPORTED = STATE.with_name("discord-reported-mentions")  # tags already reported by --mentions-only (#33)
 MAX_LEN = 2000  # Discord's message limit
 
 
@@ -94,6 +95,36 @@ def write_last_id(msg_id: str) -> None:
     tmp.replace(STATE)
 
 
+def read_reported() -> set[str] | None:
+    """The ids of tags already reported; None before the first --mentions-only run."""
+    try:
+        return set(REPORTED.read_text().split())
+    except FileNotFoundError:
+        return None
+
+
+def write_reported(ids: set[str]) -> None:
+    REPORTED.parent.mkdir(parents=True, exist_ok=True)
+    keep = sorted(ids, key=int)[-500:]
+    tmp = REPORTED.with_suffix(".tmp")
+    tmp.write_text("\n".join(keep) + "\n")
+    tmp.replace(REPORTED)
+
+
+def new_mentions(msgs: list[dict], last_id: str | None, reported: set[str] | None) -> tuple[list[dict], set[str]]:
+    """Tags of the bot not reported yet, oldest first, and the updated reported set.
+
+    A tag can be edited into a message that was already read without one (#33), so the
+    window is re-checked every poll and each tag is reported once by its id. The first run
+    (no reported set yet) treats the tags at or before the last seen id as already handled.
+    """
+    tags = [m for m in sorted(msgs, key=lambda m: int(m["id"])) if mentions_bot(m)]
+    if reported is None:
+        reported = {m["id"] for m in tags if last_id is not None and int(m["id"]) <= int(last_id)}
+    fresh = [m for m in tags if m["id"] not in reported]
+    return fresh, reported | {m["id"] for m in fresh}
+
+
 def format_message(m: dict) -> str:
     author = (m.get("author") or {}).get("global_name") or (m.get("author") or {}).get("username", "?")
     ref = (m.get("message_reference") or {}).get("message_id")
@@ -121,13 +152,17 @@ def since_last_bot(msgs: list[dict]) -> list[dict]:
     return msgs[last + 1 :]
 
 
-def post_body(text: str, reply: str | None) -> dict:
-    """The POST body: never pings anyone (allowed_mentions empty)."""
+def post_body(text: str, reply: str | None, ping: str | None = None) -> dict:
+    """The POST body: pings nobody, or only the one user id in `ping` (owner asked to tag someone)."""
     if not text.strip():
         raise DiscordError("refused: empty message")
     if len(text) > MAX_LEN:
         raise DiscordError(f"refused: {len(text)} characters, Discord allows {MAX_LEN}")
     body: dict = {"content": text, "allowed_mentions": {"parse": []}}
+    if ping is not None:
+        uid = check_message_id(ping)
+        body["content"] = f"<@{uid}> {text}"
+        body["allowed_mentions"]["users"] = [uid]
     if reply is not None:
         body["message_reference"] = {"message_id": check_message_id(reply), "fail_if_not_exists": False}
     return body
@@ -135,16 +170,21 @@ def post_body(text: str, reply: str | None) -> dict:
 
 def cmd_read(token: str, channel: str, all_: bool, mentions_only: bool = False) -> int:
     check_channel(channel)
-    after = None if all_ else read_last_id()
+    after = None if all_ or mentions_only else read_last_id()
     path = f"/channels/{channel}/messages?limit=100" + (f"&after={after}" if after else "")
     msgs = request("GET", path, token)
     if not isinstance(msgs, list):
         raise DiscordError(f"unexpected answer: {str(msgs)[:200]}")
     msgs.sort(key=lambda m: int(m["id"]))
-    shown = [m for m in msgs if mentions_bot(m)] if mentions_only else msgs
+    if mentions_only:
+        shown, reported = new_mentions(msgs, read_last_id(), read_reported())
+    else:
+        shown = msgs
     for m in shown:
         print(format_message(m))
         print("---")
+    if mentions_only:
+        write_reported(reported)
     if msgs:
         write_last_id(msgs[-1]["id"])
     print(f"{len(msgs)} message(s), {len(shown)} shown; last seen id {read_last_id()}", file=sys.stderr)
@@ -164,11 +204,11 @@ def cmd_context(token: str, channel: str) -> int:
     return 0
 
 
-def cmd_post(token: str, channel: str, text: str, reply: str | None) -> int:
+def cmd_post(token: str, channel: str, text: str, reply: str | None, ping: str | None = None) -> int:
     check_channel(channel)
     if text == "-":
         text = sys.stdin.read()
-    m = request("POST", f"/channels/{channel}/messages", token, post_body(text, reply))
+    m = request("POST", f"/channels/{channel}/messages", token, post_body(text, reply, ping))
     print(f"posted {m['id']}")
     return 0
 
@@ -191,6 +231,7 @@ def main(argv: list[str] | None = None) -> int:
     w = sub.add_parser("post")
     w.add_argument("text")
     w.add_argument("--reply", help="message id to reply to")
+    w.add_argument("--ping", help="user id to tag and ping (only when the owner asks to tag someone)")
     sub.add_parser("context")
     a = sub.add_parser("react")
     a.add_argument("message_id")
@@ -207,7 +248,7 @@ def main(argv: list[str] | None = None) -> int:
             return cmd_context(token, args.channel)
         if args.cmd == "react":
             return cmd_react(token, args.channel, args.message_id, args.emoji)
-        return cmd_post(token, args.channel, args.text, args.reply)
+        return cmd_post(token, args.channel, args.text, args.reply, args.ping)
     except DiscordError as e:
         print(f"discord_thread: {e}", file=sys.stderr)
         return 1

@@ -20,7 +20,8 @@ paths:
   ```
 
   `context` = the discussion since the bot's last message; `post - --reply ID < file` posts a file's
-  text (write the text to a file first). Posts never ping anyone.
+  text (write the text to a file first). Posts never ping anyone, except `--ping <user id>` when the
+  owner asks to tag someone (Erik Strbak, Poprad = 1079342446019891260; Matej Sofranko = 929336209401085962).
 - **Owner's rule (#1377, verbatim): "claude len vtedy reagoval ked ho niekto oslovi oznacenim a aby
   nebol pojaseny ze hned vsetko co kto len spomenie zacne rychlo riesit. Plus ak je nieco
   bezpecnostne alebo nema istotu nech sa mna spyta v terminali".**

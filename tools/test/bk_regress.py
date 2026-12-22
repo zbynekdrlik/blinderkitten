@@ -15,6 +15,9 @@ unpatched build and once with ours, then compare the two recordings.
     bk_regress.py restart <BlinderKitten.exe> <show.olga>
     bk_regress.py reload <BlinderKitten.exe> <show.olga>
     bk_regress.py phase <BlinderKitten.exe> <show.olga>
+    bk_regress.py glide <BlinderKitten.exe> <show.olga>
+    bk_regress.py midi-quit <BlinderKitten.exe> <show.olga>
+    bk_regress.py live <BlinderKitten.exe> <show.olga>
     bk_regress.py features <BlinderKitten.exe> <show.olga>
     bk_regress.py thru <BlinderKitten.exe> <show.olga> <out.olga>
 
@@ -51,6 +54,14 @@ back. Then it opens a damaged show and adds an output: BK must send again, not s
 
 phase checks that effects follow the tap-tempo beat (#31): two effects are tapped together, started
 0.37 s apart, and must stand at the same point of their cycle ("Current Position").
+
+glide taps the tempo while two effects of 4 beats per cycle run: neither may jump or restart, and
+one cycle later both must stand on the tapped beat, the first tap being beat 1 (#36).
+
+live runs every editing command of tools/bk_live.py on the running BK and reads the saved show back (#26).
+
+midi-quit closes BK while pads of a virtual MIDI controller are pressed; BK must exit with code 0
+(#30: the MIDI thread used panels that the close had already deleted).
 
 features checks bk-patch/0004 over MCP: a virtual button with the target type Stamp switches a stamp
 on and off (#20), and two sACN outputs to a host name arrive as two different E1.31 sources (#27).
@@ -438,6 +449,128 @@ def quit_check(exe, show, label, timeout=60):
     return 0 if proc.returncode == 0 else 1
 
 
+class VirtualMidi:
+    """A virtual MIDI input for BK, from the teVirtualMIDI driver that loopMIDI installs."""
+
+    def __init__(self, name):
+        import ctypes
+        self.ct = ctypes
+        self.dll = ctypes.WinDLL("teVirtualMIDI64.dll", use_last_error=True)
+        self.dll.virtualMIDICreatePortEx2.restype = ctypes.c_void_p
+        self.dll.virtualMIDICreatePortEx2.argtypes = [
+            ctypes.c_wchar_p, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_uint32, ctypes.c_uint32]
+        self.dll.virtualMIDISendData.argtypes = [ctypes.c_void_p, ctypes.c_char_p, ctypes.c_uint32]
+        self.dll.virtualMIDIGetProcesses.argtypes = [
+            ctypes.c_void_p, ctypes.POINTER(ctypes.c_uint64), ctypes.POINTER(ctypes.c_uint32)]
+        self.dll.virtualMIDIClosePort.argtypes = [ctypes.c_void_p]
+        self.port = self.dll.virtualMIDICreatePortEx2(name, None, None, 65535, 1)
+        if not self.port:
+            raise SystemExit(f"no virtual MIDI port: error {ctypes.get_last_error()}")
+        end = time.time() + 20  # the port is a new device: Windows needs a moment to list it
+        while not (found := self.interface_id(name)):
+            if time.time() > end:
+                raise SystemExit(f"Windows does not list the MIDI input {name!r}, only {self.listed}")
+            time.sleep(0.5)
+        self.id = found
+        print(f"virtual MIDI input {self.id}", flush=True)
+
+    def interface_id(self, name):
+        """The device id BK (JUCE) stores in a show: the device interface path, else the name;
+        None = not listed."""
+        ct, mm = self.ct, self.ct.WinDLL("winmm")
+
+        class Caps(ct.Structure):
+            _fields_ = [  # noqa: RUF012
+                        ("mid", ct.c_uint16), ("pid", ct.c_uint16), ("version", ct.c_uint32),
+                        ("name", ct.c_wchar * 32), ("support", ct.c_uint32)]
+        mm.midiInMessage.argtypes = [ct.c_void_p, ct.c_uint32, ct.c_void_p, ct.c_void_p]
+        self.listed = []
+        for i in range(mm.midiInGetNumDevs()):
+            caps = Caps()
+            error = mm.midiInGetDevCapsW(i, ct.byref(caps), ct.sizeof(caps))
+            self.listed.append(caps.name or f"error {error}")
+            if error or caps.name != name[:31]:
+                continue
+            path = ct.create_unicode_buffer(512)
+            if mm.midiInMessage(i, 0x080C, ct.addressof(path), ct.sizeof(path)) == 0 and path.value:
+                return path.value
+            return name
+        return None
+
+    def used_by(self, pid):
+        ids, size = (self.ct.c_uint64 * 32)(), self.ct.c_uint32(256)
+        if not self.dll.virtualMIDIGetProcesses(self.port, ids, self.ct.byref(size)):
+            raise SystemExit(f"virtualMIDIGetProcesses: error {self.ct.get_last_error()}")
+        return pid in ids[:size.value // 8]
+
+    def note(self, pitch, velocity):
+        if not self.dll.virtualMIDISendData(self.port, bytes([0x90, pitch, velocity]), 3):
+            raise SystemExit(f"virtualMIDISendData: error {self.ct.get_last_error()}")
+
+    def close(self):
+        self.dll.virtualMIDIClosePort(self.port)
+
+
+def midi_quit_check(exe, show, delays=(0.1, 0.2, 0.4, 0.8), timeout=60):
+    """0 = BK exits with code 0 although pads of the MIDI controller are pressed while it closes (#30)."""
+    sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
+    import bk_mcp
+    midi = VirtualMidi("BK CI pads")
+    try:
+        with open(show, encoding="utf-8") as f:
+            doc = json.load(f)
+        pads = [i for i in doc["interfaces"]["items"] if i.get("niceName") == "APC mini mkII SNV"]
+        if len(pads) != 1:
+            raise SystemExit("the APC mini interface is not in the show")
+        params = [p for p in pads[0]["parameters"] if p["controlAddress"] not in ("/enabled", "/device")]
+        pads[0]["parameters"] = params + [{"value": [midi.id, ""], "controlAddress": "/device"}]
+        midi_show = os.path.join(os.path.dirname(os.path.abspath(show)), "show_midi.olga")
+        with open(midi_show, "w", encoding="utf-8") as f:
+            json.dump(doc, f, ensure_ascii=False)
+        failed = []
+        for delay in delays:
+            socks = open_sockets()
+            proc = launch(exe, midi_show)
+            try:
+                wait_for_output(socks, proc)
+                collect(socks, 5.0)
+                if not midi.used_by(proc.pid):
+                    raise SystemExit("BK did not open the virtual MIDI input: the check proves nothing")
+                with open(bk_mcp.default_token_file(), encoding="utf-8") as f:
+                    client = bk_mcp.Client(f.read().strip()).connect()
+                client.call("bk_save", {"path": os.path.abspath(midi_show)})  # no "Save?" question
+                close_gently(proc)
+                time.sleep(delay)  # past the "changed since the last save" check of the close
+                sent, end = 0, time.time() + timeout
+                while proc.poll() is None and time.time() < end:
+                    for pitch in range(64):
+                        midi.note(pitch, 127)
+                        midi.note(pitch, 0)
+                        sent += 2
+                    time.sleep(0.001)
+                if proc.poll() is None:
+                    bk_state(proc, "midi-quit")
+                    failed.append(f"still running {timeout} s after the close (pads from {delay} s)")
+                else:
+                    print(f"MIDI QUIT: pads from {delay} s after the close, {sent} notes, "
+                          f"exit code {proc.returncode:#x}", flush=True)
+                    if proc.returncode:
+                        failed.append(f"exit code {proc.returncode:#x} (pads from {delay} s)")
+                    if not sent and delay == min(delays):
+                        failed.append("BK closed before the first pad: the check proves nothing")
+            finally:
+                if proc.poll() is None:
+                    proc.kill()
+                    proc.wait()
+                for _, s in socks:
+                    s.close()
+        if failed:
+            raise SystemExit("BK does not close cleanly while pads are pressed: " + "; ".join(failed))
+        return 0
+    finally:
+        midi.close()
+
+
 def restart_check(exe, show, settle=12.0):
     """0 = the lights show no blackout over a BK start and a BK close, 1 = they do."""
     sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
@@ -501,13 +634,23 @@ def reload_check(exe, show, settle=12.0):
             raise SystemExit("the settled look is all dark: nothing to check")
         connect().call("bk_save", {"path": os.path.abspath(show)})
         frames = []
-        for gap in (0.5, 1.0, 2.0, 4.0, settle):
+        for gap in (0.5, 1.0, 2.0, 4.0, 0.0):
             launch(exe, show).wait(60)  # exits by itself: the running BK opens the file
             frames += collect(socks, gap)
+        # BK keeps the last look until the show is loaded and stands still, at most 8 s; the load
+        # itself takes as long as the machine needs. A release that never comes fails here.
+        opened, back = time.time(), set()
+        while back != set(look) and time.time() - opened < 45:
+            new = collect(socks, 0.5)
+            frames += new
+            back |= {p for p, _, _ in new}
+        waited = time.time() - opened
+        frames += collect(socks, settle)
+        back = {p for p, _, _ in collect(socks, 2.0)}  # still sending now, not only frames from before
         bad = darker(look, frames)
-        back = {p for p, _, _ in collect(socks, 2.0)}
         print(f"RELOAD: {len(frames)} frames, darker than before: {len(bad)} channels "
-              f"{dict(list(bad.items())[:8])}, ports sending again {len(back)} of {len(look)}", flush=True)
+              f"{dict(list(bad.items())[:8])}, ports sending again {len(back)} of {len(look)} "
+              f"{waited:.1f} s after the last open", flush=True)
         problems = []
         if bad or back != set(look):
             problems.append("opening a show over the running one must keep the look and send again")
@@ -582,6 +725,94 @@ def phase_check(exe, show, ids=(202, 205), gap=0.37, tol=0.06):
         return 0
     except BaseException:
         bk_state(proc, "phase")
+        raise
+    finally:
+        proc.kill()
+        proc.wait()
+
+
+def glide_check(exe, show, ids=(202, 205), beats=4.0, beat=0.5, taps=9, tol=0.06):
+    """0 = tapping while two effects run lets them glide onto the shared beat, no jump (#36)."""
+    sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
+    import bk_mcp
+    socks = open_sockets()
+    proc = launch(exe, show)
+    try:
+        wait_for_output(socks, proc)
+        collect(socks, 5.0)
+        with open(bk_mcp.default_token_file(), encoding="utf-8") as f:
+            client = bk_mcp.Client(f.read().strip()).connect()
+        manager = find(client, "Effect", address="/effect")["handle"]
+        fx = {}
+        for it in client.call("organic_browse", {"scope": manager, "limit": 200})["items"]:
+            head = it["name"].split(" ")[0]
+            if head.isdigit() and int(head) in ids:
+                fx[int(head)] = it["handle"]
+        if sorted(fx) != sorted(ids):
+            raise SystemExit(f"effects {ids} not in the show: {sorted(fx)}")
+        for h in fx.values():
+            set_param(client, h, "Beat by cycles", beats)
+            set_param(client, h, "Speed", 60.0 / beat / beats)
+        trig = {i: children(client, h) for i, h in fx.items()}
+
+        def position(i):
+            return time.perf_counter(), children(client, fx[i])["Current Position"]["value"]
+
+        for i in ids:  # running, out of phase with each other and with the taps
+            client.call("organic_trigger", {"handle": trig[i]["Start"]["handle"]})
+            time.sleep(0.8)
+        cycle = beat * beats
+        first = time.perf_counter()
+        samples = {i: [position(i)] for i in ids}
+        for n in range(taps):
+            while time.perf_counter() < first + n * beat:
+                time.sleep(0.002)
+            for i in ids:
+                client.call("organic_trigger", {"handle": trig[i]["Tap tempo"]["handle"]})
+            while time.perf_counter() < first + (n + 0.75) * beat:
+                for i in ids:
+                    samples[i].append(position(i))
+        problems = []
+        for i in ids:
+            moved, worst = 0.0, 0.0
+            for (t0, p0), (t1, p1) in zip(samples[i], samples[i][1:]):
+                step = (p1 - p0) % 1.0
+                moved += step
+                worst = max(worst, step - 1.5 * (t1 - t0) / cycle)
+            expected = (samples[i][-1][0] - samples[i][0][0]) / cycle
+            print(f"GLIDE: effect {i} moved {moved:.2f} cycles while tapping, tempo gives {expected:.2f}, "
+                  f"largest step over 1.5x speed {worst:.3f}, {len(samples[i])} samples", flush=True)
+            if worst > tol:
+                problems.append(f"effect {i} jumps while the tempo is tapped")
+            if abs(moved - expected) > 0.6:
+                problems.append(f"effect {i} does not run on while the tempo is tapped")
+        time.sleep(cycle)
+        for i in ids:
+            t, p = position(i)
+            d = phase_diff(p, (t - first) / cycle % 1.0)
+            print(f"GLIDE: effect {i} is {d:.3f} of a cycle off the tapped beat (limit {tol})", flush=True)
+            if d > tol:
+                problems.append(f"effect {i} is not on the tapped beat")
+
+        def tap(gaps):
+            for gap in gaps:
+                time.sleep(gap)
+                for i in ids:
+                    client.call("organic_trigger", {"handle": trig[i]["Tap tempo"]["handle"]})
+            return children(client, fx[ids[0]])["Speed"]["value"] * beats
+
+        time.sleep(3.5)  # a pause: the next tap is beat 1
+        for name, gaps, want in (("steady", (0, 0.5, 0.5, 0.5), 120), ("a missed tap", (1.0,), 120),
+                                 ("a double hit", (0.5, 0.15, 0.35), 120), ("a new tempo", (0.35, 0.35, 0.35), 171.4)):
+            bpm = tap(gaps)
+            print(f"GLIDE: {name}: {bpm:.1f} beats per minute, tapped {want}", flush=True)
+            if abs(bpm / want - 1) > 0.08:
+                problems.append(f"{name} gives {bpm:.0f} beats per minute instead of {want}")
+        if problems:
+            raise SystemExit("; ".join(problems))
+        return 0
+    except BaseException:
+        bk_state(proc, "glide")
         raise
     finally:
         proc.kill()
@@ -745,6 +976,156 @@ def features_check(exe, show):
         proc.wait()
 
 
+def live_check(exe, show):
+    """Every editing command of tools/bk_live.py on the running BK, read back from the saved show (#26)."""
+    sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
+    import bk_live
+    import bk_mcp
+    here = os.path.dirname(os.path.abspath(show))
+    live_show = os.path.join(here, "show_live.olga")
+    with open(show, encoding="utf-8") as f:
+        doc = json.load(f)
+    with open(live_show, "w", encoding="utf-8") as f:
+        json.dump(doc, f, ensure_ascii=False)
+    socks = open_sockets()
+    result = {}
+    proc = launch(exe, live_show)
+
+    def run(*args, code=0):
+        print("bk_live", *args, flush=True)
+        if bk_live.main([str(a) for a in args]) != code:
+            raise SystemExit(f"bk_live {args}: expected exit code {code}")
+
+    try:
+        wait_for_output(socks, proc)
+        collect(socks, 5.0)
+        with open(bk_mcp.default_token_file(), encoding="utf-8") as f:
+            client = bk_mcp.Client(f.read().strip()).connect()
+        cuelist = create(client, find(client, "Cuelist", address="/cuelist")["handle"], "", "")
+        for name, value in (("ID", 900), ("Name", "CI live")):
+            set_param(client, cuelist, name, value)
+        cues = children(client, cuelist)["Cues"]["handle"]
+        command = {"type": "Command", "niceName": "CI red", "containers": {
+            "selections": {"items": [{"type": "BaseItem", "parameters": [
+                {"controlAddress": "/targetType", "value": "Group"}, {"controlAddress": "/id", "value": 21}]}]},
+            "values": {"items": [{"type": "BaseItem", "parameters": [
+                {"controlAddress": "/channelType", "value": f"/color/channelTypes/{c}"},
+                {"controlAddress": "/value", "value": 0.1}]} for c in ("red", "green", "blue")]}}}
+        data = {"items": [{"type": "Cue", "niceName": name, "parameters": [{"controlAddress": "/id", "value": i}],
+                           "containers": {"commands": {"items": [command]}}}
+                          for i, name in ((1.0, "prva"), (2.0, "druha"), (3.0, "tretia"))]}
+        m = client.call("organic_inspect", {"handle": cues})
+        client.call("bk_configure", {"handle": cues, "revision": m["revision"], "data": data})
+        for kind, address in (("effect", "/effect"), ("stamp", "/stamp")):
+            item = create(client, find(client, kind, address=address)["handle"], "", "")
+            for name, value in (("ID", 900), ("Name", f"CI {kind}")):
+                set_param(client, item, name, value)
+        button = create(client, find(client, "VirtualButton", address="/virtualButton")["handle"], "", "")
+        for name, value in (("Page number", 9), ("Target ID", 900), ("Cuelist action", "Load and Go"), ("Cue ID", 3)):
+            set_param(client, button, name, value)
+        midi = create(client, find(client, "Interfaces", address="/interfaces")["handle"], "MIDI", "CI midi")
+        m = client.call("organic_inspect", {"handle": midi})
+        client.call("bk_configure", {"handle": midi, "revision": m["revision"], "data": {
+            "containers": {"mappings": {"items": [{"type": "BaseItem", "niceName": "CI pad", "containers": {
+                "actions": {"items": [{"type": "Load and Go", "niceName": "CI load", "parameters": [
+                    {"controlAddress": "/cuelistID", "value": 900}, {"controlAddress": "/cueID", "value": 3.0}]}]}}}]}}}})
+        itf = create(client, find(client, "Interfaces", address="/interfaces")["handle"], "DMX", "CI viz")
+        set_param(client, itf, "DMX Type", "sACN")
+        time.sleep(0.5)
+        for name, value in (("Multicast", False), ("Remote Port", bk_live.SACN_ADDR[1]), ("Universe", 5),
+                            ("Remote Host", "127.0.0.1")):
+            set_param(client, children(client, itf)["sACN"]["handle"], name, value)
+        time.sleep(1.0)
+
+        run("find", "ci live")
+        run("dmx", 5, "1", "13-18")
+        run("dmx", 77, "1", code=1)
+        run("show", "effect", "ci effect")
+        run("go", "ci live")
+        if not children(client, cuelist)["is On"]["value"]:
+            raise SystemExit("bk_live go: the cuelist is not on")
+        run("show", "cue", "ci live", "druha")
+        run("colour", "ci live", "druha", 1, "1,0,0.5")
+        run("colour", "ci live", "prva", 1, "#ff0000", "--to", "#0000ff", "--go")
+        run("colour", "ci live", "prva", 1, "#00ff00", code=1)  # a gradient without its end
+        run("colour", "ci live", "druha", 1, "0,0,0,1", code=1)  # no white in the command
+        run("fade", "cue", "ci live", "druha", 3)
+        run("rename", "cue", "ci live", "druha", "stvrta")
+        run("reorder", "ci live", "tretia", 1, code=1)
+        run("reorder", "ci live", "tretia", 1.5)
+        run("autostart", "cuelist", "ci live", "off")
+        run("off", "ci live")
+        time.sleep(1.0)
+        if children(client, cuelist)["is On"]["value"]:
+            raise SystemExit("bk_live off: the cuelist is still on")
+        for kind in ("effect", "stamp"):
+            run("size", kind, f"ci {kind}", 0.4)
+            run("fade", kind, f"ci {kind}", 1, 1.5)
+            run("autostart", kind, f"ci {kind}", "off")
+            run("start", kind, f"ci {kind}")
+            run("stop", kind, f"ci {kind}")
+            run("rename", kind, f"ci {kind}", f"CI {kind} novy")
+        run("set", "effect", "ci effect novy", "Layer", 7)
+        run("save", "ci", "--show", show + ".missing", "--backups", here, code=1)
+        run("save", "ci", "--show", live_show, "--backups", here)
+        run("save", "ci", "--show", live_show, "--backups", here, code=1)  # never over an older backup
+        run("save", "ci2", "--show", show, "--backups", here, code=1)  # another file than the open one
+    except BaseException:
+        bk_state(proc, "live")
+        raise
+    finally:
+        proc.kill()
+        proc.wait()
+
+    with open(live_show, encoding="utf-8") as f:
+        saved = json.load(f)
+    with open(os.path.join(here, "show_live.before-ci.olga"), encoding="utf-8") as f:
+        if json.load(f) != doc:
+            raise SystemExit("the backup is not the show from before the change")
+
+    def params(item):
+        return {p["controlAddress"]: p["value"] for p in item.get("parameters", [])}
+
+    def item_900(kind):
+        return next(i for i in saved[kind]["items"] if params(i).get("/id") == 900)
+
+    cues = item_900("cuelist")["containers"]["cues"]["items"]
+    result["cues"] = [(params(c)["/id"], c["niceName"]) for c in cues]
+
+    def levels(cue):
+        values = cue["containers"]["commands"]["items"][0]["containers"]["values"]["items"]
+        return [(params(v).get("/value", 0), params(v).get("/valueTo", 0) if params(v).get("/thru") else None)
+                for v in values]
+    result["colour"] = levels(cues[2])
+    result["gradient"] = levels(cues[0])
+    result["fades"] = [params(cues[2]["containers"]["timing"]).get(a) for a in ("/htpInFade", "/htpOutFade", "/ltpFade")]
+    for kind in ("effect", "stamp"):
+        p = params(item_900(kind))
+        result[kind] = [p.get(a) for a in ("/name", "/size", "/fadeIn", "/fadeOut", "/autoStart_Stop")]
+    result["layer"] = params(item_900("effect")).get("/layer")
+    result["button"] = [params(b).get("/cueID") for b in saved["virtualButton"]["items"]
+                          if params(b).get("/targetID") == 900]
+    pads = next(i for i in saved["interfaces"]["items"] if i["niceName"] == "CI midi")
+    action = pads["containers"]["mappings"]["items"][0]["containers"]["actions"]["items"][0]
+    result["pad"] = params(action).get("/cueID")
+    want = {"cues": [(1.0, "prva"), (1.5, "tretia"), (2.0, "stvrta")],
+            "colour": [(1.0, None), (0.0, None), (0.5, None)],
+            "gradient": [(1.0, 0.0), (0.0, 0.0), (0.0, 1.0)],
+            "fades": [3.0, 3.0, 3.0],
+            "effect": ["CI effect novy", 0.4, 1.0, 1.5, False],
+            "stamp": ["CI stamp novy", 0.4, 1.0, 1.5, False],
+            "layer": 7, "button": [1.5], "pad": 1.5}
+    bad = {}
+    for key, value in want.items():
+        got = json.loads(json.dumps(result[key]), parse_float=lambda x: round(float(x), 4))
+        print(f"  {key}: {got}", flush=True)
+        if got != json.loads(json.dumps(value)):
+            bad[key] = got
+    if bad:
+        raise SystemExit(f"the saved show differs from what bk_live set: {bad}")
+    return 0
+
+
 def thru_check(exe, show, out):
     sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
     import bk_mcp
@@ -842,6 +1223,12 @@ def main(argv):
         return restart_check(argv[1], argv[2])
     if cmd == "phase":
         return phase_check(argv[1], argv[2])
+    if cmd == "live":
+        return live_check(argv[1], argv[2])
+    if cmd == "midi-quit":
+        return midi_quit_check(argv[1], argv[2])
+    if cmd == "glide":
+        return glide_check(argv[1], argv[2])
     if cmd == "reload":
         return reload_check(argv[1], argv[2])
     if cmd == "quit":

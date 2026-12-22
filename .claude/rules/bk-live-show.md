@@ -12,14 +12,39 @@ BK UI (fleet `Move` drag / `Click` on songs-snv) and read the result: cuelist/ef
 levels, and the DMX on BK's sACN viz copy (`127.0.0.1:5568`, passive, universes 1-4). Return
 everything to the state found (faders, on/off) afterwards. Never report a show change from the
 MCP reply alone.
+A plain fleet `Click` does not fire a BK virtual button (neither ours nor the operators'); press it with
+`Click action=down` then `Click action=up` at the same point (2026-12-13, #35).
+
+**Tool for the edits:** `python bk_live.py -h` in `claude_work` (source `tools/bk_live.py`): find, show, set,
+colour, fade, rename, reorder, start/stop, size, dmx, save with backup, all by name. Write a one-off script
+only for what it cannot do. Without touching the lights: open a `tools/test/mk_loopback.py` copy of the
+show (Art-Net to 127.0.0.1, MIDI off) and work on that.
+
+## Machines and people (owner 2026-12-13)
+
+- **songs-snv** = Spisska Nova Ves (our church). Lighting operators Matej and Lilien.
+  Show: `NewLevelChurch_claude_v5.olga`.
+- **resolume-pp** (fleet `win-resolume-pp`, notebook) = Poprad, the second city. Lighting operator Erik.
+  It runs its own BlinderKitten with its own show.
+- A request from Erik means his BK on resolume-pp. A request tied to an event project we built
+  (e.g. the Poprad Christmas concert) means that project. When unsure which machine/show, ask him.
 
 ## Show map (NewLevelChurch_claude_v5.olga)
 
-- Virtual button columns (page 1, owner 2026-12-11): c1 beam blink effects, c2 PARKY hlinik effects,
-  c3 LED BAR, c4 LED effects (Sila led), c5 beam movements, c7-c8 Farby scenes from the bottom (c7 r1 DEFAULT,
+- Virtual button columns (page 1, owner 2026-12-11): c1 beam blink effects (concert set, SNV beams 21-24: r1 63 random, r2 61 parne-neparne,
+  r3 62 pulz, r4 64 vlnka L-R (2026-12-13; the concert's 8-beam rows 0,2,4,6 = phases 0-3/4), r6 65 random
+  zhasne, r7 66 flyout dopredu), c2 PARKY hlinik effects,
+  c3 LED BAR, c4 LED effects (Sila led), c5 beam movements, c6 r1-r4 concert beam movements (#35: 14 circle sin,
+  16 circle sym dim, 17 osmicka, 18 tilt wave on group 6, speed fader max 40), c7-c8 Farby scenes from the bottom (c7 r1 DEFAULT,
   c8 r1 Haze), row 8 c1-c3 strobe.
 - Cuelists: 10 DEFAULT (startup; its cue tasks go Farby 11 and the fader brightness cuelists
   22 BEAM SNV, 23 Parky, 24 LED BAR; 1 Chvalici and 2 Pastor are people spots, not started), 11 Farby (cue 1 "DEFAULT svetlo modra"),
+  2 Pastor (owner 2026-12-20): on a fader, also sets 17 PARKY hore = backlight 4500K (R 0.7, G 0.44, B 0, W 1
+  on the RGBW PARs, computed from typical LED flux, not measured) and runs on Layer 2, so it beats the
+  Farby scenes (Layer 1; higher layer = higher priority, SubFixtureChannel.cpp) while the fader is up.
+  Off time 2 s (owner: no snap back to the scene colour; fader to 0 = Auto stop = off() = Off time fade).
+  A cue edited while its cuelist runs keeps old values: re-trigger the cue's own Actions > GO
+  (`claude_work\pastor_go.py`); the cuelist GO on its last cue loads no cue B (risk: it goes off).
   24 LED BAR (LED bar background level, fader c3 = HTP), 42 Beam strobe, 62 PAR strobe,
   74 LED bar strobe (cue "LED BAR strobe", fixture 80-84 strobe 1.0).
 - Strobe = SOFTWARE strobe effects (owner wants the speed to change smoothly while the fader
@@ -49,15 +74,33 @@ Cue 1 "DEFAULT svetlo modra" starts with BK.
 ## Gotchas
 
 - **Fades** (owner 2026-12-11): strobes and fast effects have NO fade in/out; only slow gentle effects
-  (Duha, dychanie, vlna, movements) fade. Beam strobe = cuelist 42 on the beams' own strobe channel (shutters).
+  (Duha, dychanie, vlna, movements) fade. 2026-12-20 audit: 10/11/12/15 movements, 31 wave parky, 42 LED BAR Plavat
+  got Fade in 1 / out 1.5 (were 0). A fade that does nothing: the channel is "Snap" in its
+  fixture type (Spot and Wash intensity were, until 2026-12-22; beam pan/tilt still are). Left at 0 on purpose: strobes, chases, pulz, random, the *off* cuelists. Beam strobe = cuelist 42 on the beams' own strobe channel (shutters).
 - **Effects in the fader's level** (owner rule 2026-12-11, column 2): intensity Relative + Curve Origin 1 +
   drawn Hold curve (lit = fader level, unlit = 0). BK's "Chaser" curve type ignores the origin (adds on top), so
   draw the steps instead. Fade in/out 0: effects start at once. Do not cycle tests while the owner tries them.
 - **`organic_duplicate` of an Effect renumbers the ORIGINAL** (2026-12-11: 201 CL Duha became 8, 208 CL PAR
   chase became 14; their buttons pointed at nothing). After a duplicate, read the IDs of both and set them back.
   A cuelist or group edited while it runs keeps its old selection until the next load: restart BK (lights off).
+- **ID ranges** (owner 2026-12-12): no 200+ block for Claude's objects. Use the next free ID in the operators' range:
+  effects 1-30 = movements (speed fader p1 c6 holds an Effect Speed action per ID), 31-40 PARs, 41-60 LED bars,
+  61-66 beam tempo effects, 67-69 strobes (strobe fader c5), 70-72 mapping. Tap tempo must not drive movements;
+  "Beat by cycles" cannot be 0 (min 1), so keep movements out of every tap action. Details: #34.
+  The APC tap button (mapping `tempo`, note 119) taps by ID RANGE: FX 31-40, 41-60, 61-66, cuelists 41-80. After
+  renumbering effects change the ranges too (2026-12-12 it kept 201-241 and tapped nothing, #36).
+- **Tap tempo** (#36): taps set one shared beat grid; running effects glide onto it, they do not restart. An
+  effect whose speed is changed by hand or by a fader afterwards runs free until the next tap.
 - **Effects select groups** (owner 2026-12-11), not single fixtures, wherever possible; the groups are in
-  the room's order (10 PARKY hlinik = PAR 5-8 left to right). Column 2 = PARKY hlinik effects.
+  the room's order. PARs were re-hung 2026-12-13 (owner confirmed each with the MAP effect): 10 PARKY hlinik
+  (the gate) = PAR 7-10, 17 PARKY hore = PAR 5-6, 18 PARKY dole = PAR 11-12, all left to right.
+  PAR effects 31-38 all select group 10 (owner 2026-12-13: "mas pouzivat groupy ked sa to da aby sme
+  vzdy stacilo nam nastavit groupu"). A ping-pong on a group = the chase row (step curve, Elements Spread 1)
+  with Direction "Bounce" (33; the end PARs hold two steps). A wave on a group = one row, Elements Spread 1
+  (64 vlnka on group 6). Still per fixture: 63/65 beam random (own random curve per beam), 60 VU.
+  Column 2 = PARKY hlinik effects. Effect 70 "MAP parky hlinik" = one-by-one intensity chase to show a
+  group's order: retarget it with `claude_work\map_group.py <group> <count>` (live, no restart). A group
+  edit itself needs a BK restart (`set_groups.py` offline, after `bk_save`).
 - **Beam lamps.** Channel 16 "Lamp" of the beams defaults to 200 (lamp on); cuelist 9 "Lamp off" holds 103.
   A BK restart drops cuelist 9, so it strikes lamps that were just switched off. Check cuelist 9 before any
   restart and wait until the lamps are cold.
@@ -96,4 +139,11 @@ Cue 1 "DEFAULT svetlo modra" starts with BK.
   the wire with claude_work\artnet_compare.py.
 - Restart proof: `claude_work\swap.ps1` (normal close; `-NewExe <path> -KeepAs <sha>` swaps the exe
   without the old BK's close) + `swap_analyse.py` (every frame to both nodes, counts darker channels).
+- **Crash dumps:** songs-snv has no debugger. `claude_work\dump_first.py` / `dump_stack.py` read a dump with
+  Windows' own dbghelp and the PDB of that exact build (CI artifact). The dump of a crash in the crash
+  handler hides the first fault: `dump_first.py` finds it (#30).
+- **LED bar Master Dimmer** (#34, evaluated 2026-12-22): do not move the effects to it. Effects are Relative to the
+  LED BAR background in the same pixels; one master per bar would dim the background too.
+- **Test without lights:** `claude_work\loop_start.ps1` opens a loopback copy of v5 in the BK of `bknew\`, `loop_test.py`
+  checks Pastor and the tempo, `loop_stop.ps1` closes it and restores the settings (recent files).
 - A second launch of BlinderKitten.exe does not start a second BK: the running one reloads the show.

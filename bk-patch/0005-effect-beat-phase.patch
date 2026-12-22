@@ -1,53 +1,197 @@
+diff --git a/Source/Definitions/Effect/BeatGrid.h b/Source/Definitions/Effect/BeatGrid.h
+new file mode 100644
+index 00000000..c63b5775
+--- /dev/null
++++ b/Source/Definitions/Effect/BeatGrid.h
+@@ -0,0 +1,99 @@
++/*
++  The beat the operator taps, shared by all effects (#31, #36): time of beat 1 and length of a beat,
++  fitted as a straight line through the last taps, which evens out the hand in tempo and phase.
++  One bad tap does not change the tempo: a missed tap counts as the beats that passed, a double hit
++  is ignored. Two intervals in a row that agree are a new tempo.
++  Taps come from the MIDI and the message thread, positions are read by the brain thread.
++*/
++
++#pragma once
++#include <cmath>
++#include <mutex>
++#include <vector>
++
++class BeatGrid
++{
++public:
++	/** now in ms; history = intervals to average. Returns true when there is a tempo. */
++	bool tap(double now, int history)
++	{
++		std::lock_guard<std::mutex> guard(lock);
++		double interval = now - lastTap;
++		// one press taps many effects, a few ms apart: it is one beat
++		if (hasTap && interval < 100) return taps.size() > 1;
++		lastTap = now;
++		if (!hasTap || interval >= 3000) {
++			// first tap after a pause = beat 1; the old tempo runs on until the second tap
++			hasTap = true;
++			taps = { { now, 0 } };
++			oddInterval = 0;
++			return false;
++		}
++		if (taps.size() < 2) {
++			taps.push_back({ now, 1 });
++		}
++		else if (oddInterval > 0 && std::abs(interval / oddInterval - 1.0) <= 0.25) {
++			// the second interval in a row that says so: a new tempo
++			taps = { { now - interval - oddInterval, oddBeat }, { now - interval, oddBeat + 1 }, { now, oddBeat + 2 } };
++			oddInterval = 0;
++		}
++		else {
++			Tap last = taps.back();
++			bool regular = std::abs(interval / beatMs - 1.0) <= 0.25;
++			if (!regular) {
++				oddInterval = interval;
++				oddBeat = last.beat;
++			}
++			else oddInterval = 0;
++			double passed = (now - last.time) / beatMs;
++			int beats = (int)std::lround(passed);
++			if (beats >= 1 && std::abs(passed - beats) <= 0.25) taps.push_back({ now, last.beat + beats });
++		}
++		while ((int)taps.size() > (history < 1 ? 1 : history) + 1) taps.erase(taps.begin());
++		fit(now);
++		return true;
++	}
++
++	/** ms per beat, 0 = nothing tapped yet */
++	double length()
++	{
++		std::lock_guard<std::mutex> guard(lock);
++		return beatMs;
++	}
++
++	/** 0..1 in a cycle of this many beats that started at beat 1 */
++	double position(double now, double beatsPerCycle)
++	{
++		std::lock_guard<std::mutex> guard(lock);
++		if (beatMs <= 0) return 0;
++		double p = std::fmod((now - beatOne) / (beatMs * beatsPerCycle), 1.0);
++		return p < 0 ? p + 1.0 : p;
++	}
++
++private:
++	struct Tap { double time; int beat; };
++
++	void fit(double now)
++	{
++		double n = (double)taps.size(), meanBeat = 0, meanTime = 0, sumXY = 0, sumXX = 0;
++		for (auto& t : taps) {
++			meanBeat += t.beat / n;
++			meanTime += (t.time - now) / n;
++		}
++		for (auto& t : taps) {
++			sumXY += (t.beat - meanBeat) * (t.time - now - meanTime);
++			sumXX += (t.beat - meanBeat) * (t.beat - meanBeat);
++		}
++		beatMs = sumXY / sumXX;
++		beatOne = now + meanTime - meanBeat * beatMs;
++	}
++
++	std::mutex lock;
++	std::vector<Tap> taps;
++	bool hasTap = false;
++	double lastTap = 0;
++	double oddInterval = 0; // ms, the last interval when it did not fit the tempo
++	int oddBeat = 0;        // beat at its start
++	double beatOne = 0;     // ms
++	double beatMs = 0;
++};
 diff --git a/Source/Definitions/Effect/Effect.cpp b/Source/Definitions/Effect/Effect.cpp
-index a3ba98a..1eeb5f8 100644
+index a3ba98a6..dc93bb46 100644
 --- a/Source/Definitions/Effect/Effect.cpp
 +++ b/Source/Definitions/Effect/Effect.cpp
-@@ -201,6 +201,12 @@ void Effect::start(float forcedFade) {
+@@ -201,6 +201,8 @@ void Effect::start(float forcedFade) {
  		isOn = true;
  		isEffectOn->setValue(true);
  		totalElapsed = 0;
-+		if (beatTapped && beatGridTS > 0 && beatGridMs > 0) {
-+			// join the beat grid of the last tap: the cycle starts on a beat, like the effects already running
-+			double beats = (Time::getMillisecondCounterHiRes() - beatGridTS) / beatGridMs;
-+			double perCycle = jmax(1.0, (double)beatPerCycle->floatValue());
-+			totalElapsed = fmod(beats, perCycle) / perCycle;
-+		}
++		// join the beat grid of the taps, like the effects already running
++		totalElapsed = jmax(0.0, beatGridPosition(now));
  		computeData();
  
  	}
-@@ -465,12 +471,20 @@ void Effect::tapTempo() {
- 		delta = delta / tapTempoHistory.size();
- 		double cpm = 60000. / delta;
- 		speed->setValue(cpm);
-+		// the cycle restarts on the tap, so every tapped effect runs on the same beat (#31)
-+		beatGridTS = now;
-+		beatGridMs = delta / jmax(1.0f, beatPerCycle->floatValue());
-+		beatTapped = true;
-+		totalElapsed = 0;
- 	}
- 	else {
- 		tapTempoHistory.clear();
- 	}
+@@ -263,6 +265,13 @@ void Effect::update(double now) {
+ 				double duration = 60000. / currentSpeed;
+ 				double delta = deltaTime / duration;
+ 				totalElapsed += delta;
++				double target = beatGridPosition(now);
++				if (target >= 0 && delta > 0) {
++					// glide onto the beat: at most half the effect's own speed, so it never jumps or runs backwards
++					double error = target - fmod(totalElapsed, 1.0);
++					error -= std::round(error);
++					totalElapsed += jlimit(-0.5 * delta, 0.5 * delta, error);
++				}
+ 				currentPosition->setValue(fmodf(totalElapsed, 1.0));
+ 			}
+ 		}
+@@ -451,24 +460,22 @@ void Effect::updateName() {
+ 
+ 
+ void Effect::tapTempo() {
+-	double now = Time::getMillisecondCounterHiRes();
+-	double delta = now - lastTapTempo;
+-	lastTapTempo = now;
+-	if (delta < 3000) {
+-		BKEngine* e = dynamic_cast<BKEngine*>(BKEngine::mainEngine);
+-		int historySize = e->tapTempoHistory->intValue();
+-		delta = delta * beatPerCycle->floatValue();
+-		tapTempoHistory.add(delta);
+-		while (tapTempoHistory.size() > historySize) tapTempoHistory.remove(0);
+-		delta = 0;
+-		for (int i = 0; i < tapTempoHistory.size(); i++) delta += tapTempoHistory[i];
+-		delta = delta / tapTempoHistory.size();
+-		double cpm = 60000. / delta;
+-		speed->setValue(cpm);
+-	}
+-	else {
+-		tapTempoHistory.clear();
+-	}
++	BKEngine* e = dynamic_cast<BKEngine*>(BKEngine::mainEngine);
++	if (!beatGrid.tap(Time::getMillisecondCounterHiRes(), e->tapTempoHistory->intValue())) return;
++	speed->setValue(60000. / (beatGrid.length() * jmax(1.0, (double)beatPerCycle->floatValue())));
++	beatTapped = true;
++}
++
++BeatGrid Effect::beatGrid;
++
++double Effect::beatGridPosition(double now) {
++	double beatMs = beatGrid.length();
++	if (!beatTapped || beatMs <= 0 || noLoop->boolValue()) return -1;
++	// the speed was changed by hand or by a multiplier: the effect runs free
++	double perCycle = jmax(1.0, (double)beatPerCycle->floatValue());
++	double cyclesPerGrid = speed->floatValue() * speedMultiplier->floatValue() * (double)speedMult.getValue() * beatMs * perCycle / 60000.;
++	if (std::abs(cyclesPerGrid - 1.0) > 0.01) return -1;
++	return beatGrid.position(now, perCycle);
  }
  
-+double Effect::beatGridTS = 0;
-+double Effect::beatGridMs = 0;
-+
  void Effect::midiClockInterfaceChanged()
- {
- 	MIDIInterface* i = dynamic_cast<MIDIInterface*>(midiClockSyncInterface->targetContainer.get());
 diff --git a/Source/Definitions/Effect/Effect.h b/Source/Definitions/Effect/Effect.h
-index e0750d7..70d832a 100644
+index e0750d7c..efaaec9b 100644
 --- a/Source/Definitions/Effect/Effect.h
 +++ b/Source/Definitions/Effect/Effect.h
-@@ -76,6 +76,10 @@ public:
+@@ -10,6 +10,7 @@
+ */
+ 
+ #pragma once
++#include "BeatGrid.h"
+ #include "JuceHeader.h"
+ #include "../Command/CommandSelectionManager.h"
+ #include "EffectRow.h"
+@@ -75,8 +76,9 @@ public:
+     HashMap<SubFixtureChannel*, std::shared_ptr<Array<EffectParam*>>> chanToFxParam;
      SpinLock isComputing;
  
-     double lastTapTempo;
-+    // beat grid of the last counted tap (any effect): effects tapped together run in phase (#31)
-+    static double beatGridTS; // ms, time of the last counted tap
-+    static double beatGridMs; // ms, length of one beat
+-    double lastTapTempo;
+-    Array<double> tapTempoHistory;
++    static BeatGrid beatGrid; // the tapped beat, shared: effects tapped together run in phase (#31, #36)
 +    bool beatTapped = false;  // this effect follows the tap tempo
-     Array<double> tapTempoHistory;
++    double beatGridPosition(double now); // 0..1 in this effect's cycle, -1 = it runs free
      Trigger* tapTempoBtn;
      FloatParameter* beatPerCycle;
+ 
