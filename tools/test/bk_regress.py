@@ -1012,7 +1012,8 @@ def chase_check(exe, show, per_tap, cuelist=78, tap_every=0.5, taps=9, late=0.06
               + ", ".join(f"{min(p):+.2f}..{max(p):+.2f}" for p in parts), flush=True)
         long = beat > 2 * late
         # two quick steps within one frame are not seen, so quick steps get 3 % (measured 0.1 to 1.9 %; the code that lost beat lines missed 4.4 %)
-        if abs(len(steps) - run / beat) > (1 if long else 0.03 * run / beat):
+        extra = len(steps) - run / beat
+        if extra > max(1, 0.01 * run / beat) or -extra > (1 if long else 0.03 * run / beat):
             raise SystemExit("the chaser does not make the tapped number of steps")
         if long and any(b - a < beat / 2 for a, b in itertools.pairwise(steps)):
             raise SystemExit("a step is followed by another one at once")
