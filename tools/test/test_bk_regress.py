@@ -93,6 +93,14 @@ def test_envelope_min_max():
     assert env["16454/0"][2][:2] == [50, 80] and env["16455/1"][2][:2] == [0, 0]
 
 
+def test_arrived_late_is_one_move_only_a_flash_is_not():
+    dark, half, lit = bytes(512), bytes([0, 100] + [0] * 510), bytes([0, 216] + [0] * 510)
+    f = [(16455, 2, d) for d in (dark, dark, half, lit, lit)]
+    assert r.arrived_late(f) is True
+    assert r.arrived_late([(16455, 2, d) for d in (lit, dark, lit)]) is False  # a dark flash stays in the record
+    assert r.arrived_late([(16455, 2, lit)] * 3) is False
+
+
 def test_compare_allows_one_frame_step_on_a_fast_channel():
     # effect 31: peak 250 in one build, 255 in the other, the channel moves 40 per frame
     base = {"e": {"16454/0": [[0] * 512, [250] + [0] * 511, [40] + [0] * 511]}}

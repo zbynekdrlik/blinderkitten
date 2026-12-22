@@ -197,6 +197,21 @@ def envelope(frames):
     return env
 
 
+def arrived_late(frames):
+    """True when the frames show one move to a new look and nothing else: every changing channel only
+    rises or only falls. The Go of that step was served after the wait for a still output ended (run
+    51051169777, cuelist 76: 0 for a moment, then 216). A dark flash goes away and comes back: False."""
+    last, way = {}, {}
+    for port, uni, dmx in frames:
+        prev = last.get((port, uni))
+        if prev is not None and prev != dmx:
+            for i, (x, y) in enumerate(zip(prev, dmx)):
+                if x != y and way.setdefault((port, uni, i), y > x) != (y > x):
+                    return False
+        last[(port, uni)] = dmx
+    return bool(way)
+
+
 def compare(base, patched, tol=4):
     """-> list of difference strings (empty = same output). A channel may differ by tol, or by
     the largest frame-to-frame step BOTH builds recorded on it (the smaller one, so a channel
@@ -364,7 +379,12 @@ def record(exe, show, out):
                 collect(socks, settle)
                 waited = settle
             rec = record_seconds(settle, rec, waited)
-            env = envelope(collect(socks, rec))
+            frames = collect(socks, rec)
+            if settle is None and waited < STABLE_MAX and arrived_late(frames):
+                print(f"{name}: the look arrived only while recording, recorded again", flush=True)
+                wait_stable(socks)
+                frames = collect(socks, rec)
+            env = envelope(frames)
             for cmd in after:
                 osc.sendto(osc_message(*cmd), OSC_ADDR)
             wait_stable(socks)
