@@ -622,13 +622,22 @@ def reload_check(exe, show, settle=12.0):
             raise SystemExit("the settled look is all dark: nothing to check")
         connect().call("bk_save", {"path": os.path.abspath(show)})
         frames = []
-        for gap in (0.5, 1.0, 2.0, 4.0, settle):
+        for gap in (0.5, 1.0, 2.0, 4.0, 0.0):
             launch(exe, show).wait(60)  # exits by itself: the running BK opens the file
             frames += collect(socks, gap)
+        # BK keeps the last look until the show is loaded and stands still, at most 8 s; the load
+        # itself takes as long as the machine needs. A release that never comes fails here.
+        opened, back = time.time(), set()
+        while back != set(look) and time.time() - opened < 45:
+            new = collect(socks, 0.5)
+            frames += new
+            back |= {p for p, _, _ in new}
+        waited = time.time() - opened
+        frames += collect(socks, settle)
         bad = darker(look, frames)
-        back = {p for p, _, _ in collect(socks, 2.0)}
         print(f"RELOAD: {len(frames)} frames, darker than before: {len(bad)} channels "
-              f"{dict(list(bad.items())[:8])}, ports sending again {len(back)} of {len(look)}", flush=True)
+              f"{dict(list(bad.items())[:8])}, ports sending again {len(back)} of {len(look)} "
+              f"{waited:.1f} s after the last open", flush=True)
         problems = []
         if bad or back != set(look):
             problems.append("opening a show over the running one must keep the look and send again")
