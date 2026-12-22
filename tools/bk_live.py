@@ -14,7 +14,7 @@
     bk_live.py fade cue <cuelist> <cue> <s>              HTP in, HTP out and LTP fade
     bk_live.py colour <cuelist> <cue> <command> <colour> [--to <colour>] [--go]
     bk_live.py rename <kind> <name> <new name>  |  rename cue <cuelist> <cue> <new name>
-    bk_live.py reorder <cuelist> <cue> <new ID>          BK sorts cues by ID; buttons of the cue follow
+    bk_live.py reorder <cuelist> <cue> <new ID>          BK sorts cues by ID; buttons and mappings follow
     bk_live.py dmx <universe> <channels, e.g. 1 3 13-18> live values from the sACN viz copy
     bk_live.py save <what> [--show <file.olga>]          backup <show>.before-<what>.olga, then save
 
@@ -25,7 +25,6 @@ A cue edited while its cuelist runs keeps the old look until its GO: add --go.
 Exit 1 and nothing more is changed after the first error.
 """
 import argparse
-import json
 import os
 import re
 import shutil
@@ -37,6 +36,10 @@ import unicodedata
 
 import bk_mcp
 
+# where a control can name a cue by its ID (buttons, fader buttons, actions of MIDI and OSC mappings,
+# cue tasks, bundles) and the containers in there that cannot hold such a control
+CUE_USERS = ("/virtualButton", "/virtualFaderCol", "/interfaces", "/cuelist", "/bundle")
+NOT_CUE_USERS = {"Commands", "Timing", "Move in black", "Off curve", "Conductor infos", "Chaser options", "Timecode"}
 MANAGERS = {"cuelist": "/cuelist", "effect": "/effect", "stamp": "/stamp", "button": "/virtualButton"}
 COLOURS = ("red", "green", "blue", "white", "amber", "uv")
 SHOW = r"C:\Users\newlevel\Documents\BlinderKitten\NewLevelChurch_claude_v5.olga"
@@ -125,10 +128,28 @@ def parse_sacn(pkt):
     return struct.unpack(">H", pkt[113:115])[0], bytes(pkt[126:638]).ljust(512, b"\x00")
 
 
-def same_show(live_names, file_names):
-    """At least half of the names in the file are loaded in BK."""
-    file_names = set(file_names)
-    return bool(file_names) and len(file_names & set(live_names)) * 2 >= len(file_names)
+def loaded_file(titles):
+    """File name of the show in the title of BK's main window, 'BlinderKitten 1.0.1b99 - show.olga *'."""
+    names = {m[1] for t in titles if (m := re.fullmatch(r"BlinderKitten \S+ - (.+?\.olga)(?: \*)?", t))}
+    if len(names) != 1:
+        raise LiveError(f"cannot tell which show BK has open, windows: {sorted(titles)}")
+    return names.pop()
+
+
+def window_titles():
+    """Titles of the visible windows of this desktop (Windows only)."""
+    import ctypes
+    from ctypes import wintypes
+    user32, titles = ctypes.WinDLL("user32"), []
+
+    @ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+    def add(window, _):
+        text = ctypes.create_unicode_buffer(512)
+        if user32.IsWindowVisible(window) and user32.GetWindowTextW(window, text, 512):
+            titles.append(text.value)
+        return True
+    user32.EnumWindows(add, 0)
+    return [t for t in titles if t.startswith("BlinderKitten")]
 
 
 # ---- the running show
@@ -172,15 +193,14 @@ class Show:
         self.client.call("organic_trigger", {"handle": self.child(handle, name)["handle"]})
         print(f"  {name}")
 
-    def manager(self, kind):
-        address = MANAGERS[kind]
+    def manager(self, address):
         for i in self.items():
             if i.get("address") == address:
                 return i["handle"]
         raise LiveError(f"BK has no {address}")
 
     def all(self, kind):
-        return self.containers(self.manager(kind))
+        return self.containers(self.manager(MANAGERS[kind]))
 
     def get(self, kind, name):
         items = self.all(kind)
@@ -200,6 +220,24 @@ class Show:
 
     def commands(self, cue):
         return self.containers(self.child(cue["handle"], "Commands")["handle"])
+
+    def cue_users(self, cuelist_id, cue_id):
+        """[(handle, address)] of every control that names this cue"""
+        found, todo = [], [self.manager(a) for a in CUE_USERS]
+        while todo:
+            handle = todo.pop()
+            items = self.items(handle)
+            values = {i["name"]: i for i in items if i["kind"] == "parameter"}
+            if "Cue ID" in values and values["Cue ID"].get("value") == cue_id:
+                if "Cuelist ID" in values:
+                    hit = values["Cuelist ID"].get("value") == cuelist_id
+                else:
+                    hit = (values.get("Target ID", {}).get("value") == cuelist_id
+                           and str(values.get("Target type", {}).get("value")).casefold() == "cuelist")
+                if hit:
+                    found.append((handle, values["Cue ID"]["address"].rsplit("/", 1)[0]))
+            todo += [i["handle"] for i in items if i["kind"] == "container" and i["name"] not in NOT_CUE_USERS]
+        return found
 
     def command_values(self, command):
         """[(channel type, item, values)] of a command"""
@@ -255,8 +293,13 @@ def start_stop(show, a):
     item = show.get(a.kind, a.name)
     print(item["name"])
     show.trigger(item["handle"], "Start" if a.command == "start" else "Stop")
-    time.sleep(0.3)
-    print(f"  is ON: {show.values(item['handle'])['is ON']}")
+    want = a.command == "start"
+    end = time.time() + 1 + (0 if want else show.values(item["handle"])["Fade out"])  # on until faded out
+    while (on := show.values(item["handle"])["is ON"]) != want and time.time() < end:
+        time.sleep(0.1)
+    print(f"  is ON: {on}")
+    if on != want:
+        raise LiveError(f"{item['name']} did not {a.command}")
 
 
 def go(show, a):
@@ -368,16 +411,12 @@ def reorder(show, a):
     if any(i == a.id for i, _ in cues):
         raise LiveError(f"cue ID {a.id:g} is taken: use one between two cues, e.g. {a.id + 0.5:g}")
     cuelist_id = show.values(cuelist["handle"])["ID"]
-    buttons = []
-    for b in show.all("button"):
-        v = show.values(b["handle"])
-        if v.get("Target type") in ("cuelist", "Cuelist") and v.get("Target ID") == cuelist_id and v.get("Cue ID") == old:
-            buttons.append(b)
+    users = show.cue_users(cuelist_id, old)
     print(f"{cuelist['name']} / {cue['name']}")
     show.set(cue["handle"], "ID", a.id)
-    for b in buttons:
-        print(f" {b['name']}")
-        show.set(b["handle"], "Cue ID", a.id)
+    for handle, address in users:
+        print(f" {address}")
+        show.set(handle, "Cue ID", a.id)
     time.sleep(0.5)  # BK sorts the cues in its message loop
     print("  order: " + ", ".join(f"{i:g} {c['name']}" for i, c in show.cues(cuelist)))
 
@@ -403,12 +442,10 @@ def dmx(show, a):
 def save(show, a):
     if not re.fullmatch(r"[\w-]+", a.what):
         raise LiveError("<what> is one word for the backup name, e.g. pastor-off")
-    with open(a.show, encoding="utf-8") as f:
-        doc = json.load(f)
-    in_file = [i["niceName"] for kind in ("cuelist", "effect") for i in doc.get(kind, {}).get("items", [])]
-    live = [i["name"] for kind in ("cuelist", "effect") for i in show.all(kind)]
-    if not same_show(live, in_file):
-        raise LiveError(f"BK has another show loaded than {a.show}: not saved")
+    # a loopback copy or an old backup has the same cuelists: only the open file tells them apart
+    loaded = loaded_file(window_titles())
+    if loaded.casefold() != os.path.basename(a.show).casefold():
+        raise LiveError(f"BK has {loaded} open, not {a.show}: not saved")
     stem = os.path.splitext(os.path.basename(a.show))[0]
     backup = os.path.join(a.backups, f"{stem}.before-{a.what}.olga")
     if os.path.exists(backup):

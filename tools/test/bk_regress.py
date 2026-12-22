@@ -504,7 +504,8 @@ class VirtualMidi:
         return pid in ids[:size.value // 8]
 
     def note(self, pitch, velocity):
-        self.dll.virtualMIDISendData(self.port, bytes([0x90, pitch, velocity]), 3)
+        if not self.dll.virtualMIDISendData(self.port, bytes([0x90, pitch, velocity]), 3):
+            raise SystemExit(f"virtualMIDISendData: error {self.ct.get_last_error()}")
 
     def close(self):
         self.dll.virtualMIDIClosePort(self.port)
@@ -555,6 +556,8 @@ def midi_quit_check(exe, show, delays=(0.1, 0.2, 0.4, 0.8), timeout=60):
                           f"exit code {proc.returncode:#x}", flush=True)
                     if proc.returncode:
                         failed.append(f"exit code {proc.returncode:#x} (pads from {delay} s)")
+                    if not sent and delay == min(delays):
+                        failed.append("BK closed before the first pad: the check proves nothing")
             finally:
                 if proc.poll() is None:
                     proc.kill()
@@ -643,6 +646,7 @@ def reload_check(exe, show, settle=12.0):
             back |= {p for p, _, _ in new}
         waited = time.time() - opened
         frames += collect(socks, settle)
+        back = {p for p, _, _ in collect(socks, 2.0)}  # still sending now, not only frames from before
         bad = darker(look, frames)
         print(f"RELOAD: {len(frames)} frames, darker than before: {len(bad)} channels "
               f"{dict(list(bad.items())[:8])}, ports sending again {len(back)} of {len(look)} "
@@ -789,6 +793,21 @@ def glide_check(exe, show, ids=(202, 205), beats=4.0, beat=0.5, taps=9, tol=0.06
             print(f"GLIDE: effect {i} is {d:.3f} of a cycle off the tapped beat (limit {tol})", flush=True)
             if d > tol:
                 problems.append(f"effect {i} is not on the tapped beat")
+
+        def tap(gaps):
+            for gap in gaps:
+                time.sleep(gap)
+                for i in ids:
+                    client.call("organic_trigger", {"handle": trig[i]["Tap tempo"]["handle"]})
+            return children(client, fx[ids[0]])["Speed"]["value"] * beats
+
+        time.sleep(3.5)  # a pause: the next tap is beat 1
+        for name, gaps, want in (("steady", (0, 0.5, 0.5, 0.5), 120), ("a missed tap", (1.0,), 120),
+                                 ("a double hit", (0.5, 0.15, 0.35), 120), ("a new tempo", (0.35, 0.35, 0.35), 171.4)):
+            bpm = tap(gaps)
+            print(f"GLIDE: {name}: {bpm:.1f} beats per minute, tapped {want}", flush=True)
+            if abs(bpm / want - 1) > 0.08:
+                problems.append(f"{name} gives {bpm:.0f} beats per minute instead of {want}")
         if problems:
             raise SystemExit("; ".join(problems))
         return 0
@@ -1004,9 +1023,27 @@ def live_check(exe, show):
         button = create(client, find(client, "VirtualButton", address="/virtualButton")["handle"], "", "")
         for name, value in (("Page number", 9), ("Target ID", 900), ("Cuelist action", "Load and Go"), ("Cue ID", 3)):
             set_param(client, button, name, value)
+        midi = create(client, find(client, "Interfaces", address="/interfaces")["handle"], "MIDI", "CI midi")
+        m = client.call("organic_inspect", {"handle": midi})
+        client.call("bk_configure", {"handle": midi, "revision": m["revision"], "data": {
+            "containers": {"mappings": {"items": [{"type": "BaseItem", "niceName": "CI pad", "containers": {
+                "actions": {"items": [{"type": "Load and Go", "niceName": "CI load", "parameters": [
+                    {"controlAddress": "/cuelistID", "value": 900}, {"controlAddress": "/cueID", "value": 3.0}]}]}}}]}}}})
+        itf = create(client, find(client, "Interfaces", address="/interfaces")["handle"], "DMX", "CI viz")
+        set_param(client, itf, "DMX Type", "sACN")
+        time.sleep(0.5)
+        for name, value in (("Multicast", False), ("Remote Port", bk_live.SACN_ADDR[1]), ("Universe", 5),
+                            ("Remote Host", "127.0.0.1")):
+            set_param(client, children(client, itf)["sACN"]["handle"], name, value)
         time.sleep(1.0)
 
         run("find", "ci live")
+        run("dmx", 5, "1", "13-18")
+        run("dmx", 77, "1", code=1)
+        run("show", "effect", "ci effect")
+        run("go", "ci live")
+        if not children(client, cuelist)["is On"]["value"]:
+            raise SystemExit("bk_live go: the cuelist is not on")
         run("show", "cue", "ci live", "druha")
         run("colour", "ci live", "druha", 1, "1,0,0.5")
         run("colour", "ci live", "prva", 1, "#ff0000", "--to", "#0000ff", "--go")
@@ -1018,6 +1055,9 @@ def live_check(exe, show):
         run("reorder", "ci live", "tretia", 1.5)
         run("autostart", "cuelist", "ci live", "off")
         run("off", "ci live")
+        time.sleep(1.0)
+        if children(client, cuelist)["is On"]["value"]:
+            raise SystemExit("bk_live off: the cuelist is still on")
         for kind in ("effect", "stamp"):
             run("size", kind, f"ci {kind}", 0.4)
             run("fade", kind, f"ci {kind}", 1, 1.5)
@@ -1029,6 +1069,7 @@ def live_check(exe, show):
         run("save", "ci", "--show", show + ".missing", "--backups", here, code=1)
         run("save", "ci", "--show", live_show, "--backups", here)
         run("save", "ci", "--show", live_show, "--backups", here, code=1)  # never over an older backup
+        run("save", "ci2", "--show", show, "--backups", here, code=1)  # another file than the open one
     except BaseException:
         bk_state(proc, "live")
         raise
@@ -1064,13 +1105,16 @@ def live_check(exe, show):
     result["layer"] = params(item_900("effect")).get("/layer")
     result["button"] = [params(b).get("/cueID") for b in saved["virtualButton"]["items"]
                           if params(b).get("/targetID") == 900]
+    pads = next(i for i in saved["interfaces"]["items"] if i["niceName"] == "CI midi")
+    action = pads["containers"]["mappings"]["items"][0]["containers"]["actions"]["items"][0]
+    result["pad"] = params(action).get("/cueID")
     want = {"cues": [(1.0, "prva"), (1.5, "tretia"), (2.0, "stvrta")],
             "colour": [(1.0, None), (0.0, None), (0.5, None)],
             "gradient": [(1.0, 0.0), (0.0, 0.0), (0.0, 1.0)],
             "fades": [3.0, 3.0, 3.0],
             "effect": ["CI effect novy", 0.4, 1.0, 1.5, False],
             "stamp": ["CI stamp novy", 0.4, 1.0, 1.5, False],
-            "layer": 7, "button": [1.5]}
+            "layer": 7, "button": [1.5], "pad": 1.5}
     bad = {}
     for key, value in want.items():
         got = json.loads(json.dumps(result[key]), parse_float=lambda x: round(float(x), 4))

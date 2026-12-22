@@ -69,10 +69,24 @@ def test_parse_sacn():
     assert bk_live.parse_sacn(packet(3, [1], start_code=0xDD)) is None
 
 
-def test_same_show():
-    assert bk_live.same_show(["a", "b", "new"], ["a", "b", "c"])
-    assert not bk_live.same_show(["x", "a"], ["a", "b", "c"])
-    assert not bk_live.same_show(["x"], [])
+def test_loaded_file():
+    assert bk_live.loaded_file(["BlinderKitten 1.0.1b99 - loop.olga *", "BlinderKitten"]) == "loop.olga"
+    assert bk_live.loaded_file(["BlinderKitten 1.0.1b99 - Vianocny - PP.olga"]) == "Vianocny - PP.olga"
+    for bad in ([], ["BlinderKitten 1.0.1b99 - New unsaved session *"],
+                ["BlinderKitten 1.0.1b99 - a.olga", "BlinderKitten 1.0.1b99 - b.olga"]):
+        with pytest.raises(bk_live.LiveError):
+            bk_live.loaded_file(bad)
+
+
+def test_save_refuses_a_copy_of_the_show(monkeypatch, tmp_path):
+    """A loopback copy has the same cuelists; saving it over the show would leave the room dark."""
+    show = tmp_path / "show.olga"
+    show.write_text("{}")
+    monkeypatch.setattr(bk_live, "window_titles", lambda: ["BlinderKitten 1.0.1b99 - loop.olga *"])
+    a = bk_live.parser().parse_args(["save", "x", "--show", str(show), "--backups", str(tmp_path)])
+    with pytest.raises(bk_live.LiveError, match=r"loop\.olga open"):
+        a.run(None, a)
+    assert [f.name for f in tmp_path.iterdir()] == ["show.olga"]
 
 
 def test_a_wrong_name_changes_nothing(monkeypatch):
