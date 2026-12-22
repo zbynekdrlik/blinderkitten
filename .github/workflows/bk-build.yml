@@ -302,6 +302,14 @@ jobs:
           python tools/test/bk_regress.py settings "$APPDATA/BlinderKitten/BlinderKitten.settings" --mcp
           python tools/test/bk_regress.py reload run/patched/BlinderKitten.exe run/show_restart.olga
 
+      - name: The show opened over itself 15 times on a busy PC, the output comes back every time
+        if: ${{ !cancelled() && steps.shows.outcome == 'success' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          python tools/test/bk_regress.py settings "$APPDATA/BlinderKitten/BlinderKitten.settings" --mcp
+          python tools/test/bk_regress.py reload-stress run/patched/BlinderKitten.exe run/show_restart.olga 15
+
       - name: Effects tapped together run in phase (#31)
         if: ${{ !cancelled() && steps.shows.outcome == 'success' }}
         shell: bash

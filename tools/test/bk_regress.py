@@ -616,6 +616,61 @@ def restart_check(exe, show, settle=12.0):
     return 1 if up or down or proc.returncode else 0
 
 
+def print_stacks(pid):
+    """Stacks of all threads and the held locks of a hung BK (cdb of the Windows SDK, symbols in run/pdb)."""
+    cdb = os.path.join(os.environ.get("ProgramFiles(x86)", ""), "Windows Kits", "10", "Debuggers", "x64", "cdb.exe")
+    if not os.path.exists(cdb):
+        print(f"no cdb at {cdb}: no stacks", flush=True)
+        return
+    subprocess.run([cdb, "-pv", "-p", str(pid), "-y", os.path.abspath("run/pdb"), "-c", "~*kn 40; !locks; qd"],
+                   stdin=subprocess.DEVNULL, timeout=300, check=False)
+
+
+def busy(seconds=3600):
+    end = time.time() + seconds
+    while time.time() < end:
+        pass
+
+
+def reload_stress(exe, show, rounds):
+    """0 = BK sends again after every one of the rounds of opening the show over itself, on a PC whose
+    cores are all busy (a brain loop then takes longer than BK used to wait for it)."""
+    import multiprocessing
+    socks = open_sockets()
+    proc = launch(exe, show)
+    load = [multiprocessing.Process(target=busy, daemon=True) for _ in range(2 * (os.cpu_count() or 4))]
+    try:
+        wait_for_output(socks, proc)
+        look = {p for p, _, _ in collect(socks, 12.0)}
+        for p in load:
+            p.start()
+        for n in range(1, rounds + 1):
+            launch(exe, show).wait(120)
+            opened, back = time.time(), set()
+            collect(socks, 1.0)  # frames sent before the new show was opened
+            while back != look and time.time() - opened < 90:
+                back |= {p for p, _, _ in collect(socks, 0.5)}
+            print(f"RELOAD ROUND {n}: {len(back)} of {len(look)} ports sending "
+                  f"{time.time() - opened:.1f} s after the open", flush=True)
+            if back != look:
+                for p in load:
+                    p.kill()
+                back = {p for p, _, _ in collect(socks, 30.0)}
+                print(f"RELOAD ROUND {n}: {len(back)} of {len(look)} ports sending 30 s after the load "
+                      f"was taken off the CPU", flush=True)
+                bk_state(proc, "reload-stress")
+                print_stacks(proc.pid)
+                raise SystemExit(f"the output stays held after round {n}")
+        return 0
+    finally:
+        for p in load:
+            if p.is_alive():
+                p.kill()
+        if proc.poll() is None:
+            proc.kill()
+            proc.wait()
+
+
 def reload_check(exe, show, settle=12.0):
     """0 = opening a show over a running one shows no blackout and never leaves the output held."""
     sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
@@ -1229,6 +1284,8 @@ def main(argv):
         return midi_quit_check(argv[1], argv[2])
     if cmd == "glide":
         return glide_check(argv[1], argv[2])
+    if cmd == "reload-stress":
+        return reload_stress(argv[1], argv[2], int(argv[3]))
     if cmd == "reload":
         return reload_check(argv[1], argv[2])
     if cmd == "quit":
