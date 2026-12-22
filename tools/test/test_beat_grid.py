@@ -106,3 +106,30 @@ def test_a_chaser_keeps_the_tapped_rate(tmp_path, bpm, per_tap):
     out = subprocess.run([tmp_path / "c", str(60000 / bpm), str(per_tap), "25"], capture_output=True, text=True, check=True)
     rate, late = map(float, out.stdout.split())
     assert rate == pytest.approx(1, abs=0.002) and late <= 50
+
+
+RESTART = """
+#include "BeatGrid.h"
+#include <cstdio>
+#include <cstdlib>
+// argv = ms per beat, how long after the line of its last run the chaser starts again (steps)
+int main(int, char** v) { BeatGrid g; double beat = std::atof(v[1]), pause = std::atof(v[2]);
+  for (int i = 0; i < 9; i++) g.tap(1000 + i * beat, 8);
+  double aimed = 0; double line = g.stepEnd(1000 + 8 * beat + 7, beat, 1, aimed), t = line + pause * beat;
+  for (int i = 0; i < 5; i++) { double end = g.stepEnd(t, beat, 1, aimed); if (end < t) end = t;
+    std::printf("%.1f ", end - t); t = end + 21; } }
+"""
+
+
+@pytest.mark.parametrize("beat", [333, 500, 1000])
+@pytest.mark.parametrize("pause", [0.3, 0.9, 1.5, 2.5, 3.1])
+def test_a_chaser_started_again_does_not_rush(tmp_path, beat, pause):
+    """Stopped and started again within three steps it made one step per brain loop to catch up."""
+    with open(PATCH, encoding="utf-8", newline="") as f:
+        part = f.read().split("+++ b/Source/Definitions/Effect/BeatGrid.h\n", 1)[1].split("\ndiff --git")[0]
+    (tmp_path / "BeatGrid.h").write_text("".join(x[1:] + "\n" for x in part.split("\n") if x.startswith("+")))
+    (tmp_path / "main.cpp").write_text(RESTART)
+    subprocess.run(["g++", "-std=c++17", "-Wall", "-Werror", "-o", tmp_path / "c", tmp_path / "main.cpp"], check=True)
+    out = subprocess.run([tmp_path / "c", str(beat), str(pause)], capture_output=True, text=True, check=True)
+    steps = list(map(float, out.stdout.split()))
+    assert min(steps) >= min(0.45 * beat, 440) and max(steps) <= 1.5 * beat

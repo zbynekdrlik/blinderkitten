@@ -238,3 +238,8 @@ def test_step_times_counts_a_step_split_over_two_frames_once():
     assert r.step_times([(0.0, a), (0.5, split), (0.525, b), (1.0, a)]) == [0.5, 1.0]
     # two real steps in neighbouring frames move the same channels
     assert r.step_times([(0.0, a), (0.5, b), (0.525, a)]) == [0.5, 0.525]
+
+
+def test_step_times_keeps_steps_apart_that_share_no_channel():
+    a, b, c = bytes([0] * 40), bytes([90] * 20 + [0] * 20), bytes([90] * 40)
+    assert r.step_times([(0.0, a), (0.5, b), (1.0, c)]) == [0.5, 1.0]
