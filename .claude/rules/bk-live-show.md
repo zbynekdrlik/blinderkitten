@@ -15,6 +15,11 @@ MCP reply alone.
 A plain fleet `Click` does not fire a BK virtual button (neither ours nor the operators'); press it with
 `Click action=down` then `Click action=up` at the same point (2026-12-13, #35).
 
+**Tool for the edits:** `python bk_live.py -h` in `claude_work` (source `tools/bk_live.py`): find, show, set,
+colour, fade, rename, reorder, start/stop, size, dmx, save with backup, all by name. Write a one-off script
+only for what it cannot do. Without touching the lights: open a `tools/test/mk_loopback.py` copy of the
+show (Art-Net to 127.0.0.1, MIDI off) and work on that.
+
 ## Machines and people (owner 2026-12-13)
 
 - **songs-snv** = Spisska Nova Ves (our church). Lighting operators Matej and Lilien.
@@ -81,6 +86,10 @@ Cue 1 "DEFAULT svetlo modra" starts with BK.
   effects 1-30 = movements (speed fader p1 c6 holds an Effect Speed action per ID), 31-40 PARs, 41-60 LED bars,
   61-66 beam tempo effects, 67-69 strobes (strobe fader c5), 70-72 mapping. Tap tempo must not drive movements;
   "Beat by cycles" cannot be 0 (min 1), so keep movements out of every tap action. Details: #34.
+  The APC tap button (mapping `tempo`, note 119) taps by ID RANGE: FX 31-40, 41-60, 61-66, cuelists 41-80. After
+  renumbering effects change the ranges too (2026-12-12 it kept 201-241 and tapped nothing, #36).
+- **Tap tempo** (#36): taps set one shared beat grid; running effects glide onto it, they do not restart. An
+  effect whose speed is changed by hand or by a fader afterwards runs free until the next tap.
 - **Effects select groups** (owner 2026-12-11), not single fixtures, wherever possible; the groups are in
   the room's order. PARs were re-hung 2026-12-13 (owner confirmed each with the MAP effect): 10 PARKY hlinik
   (the gate) = PAR 7-10, 17 PARKY hore = PAR 5-6, 18 PARKY dole = PAR 11-12, all left to right.
@@ -129,4 +138,7 @@ Cue 1 "DEFAULT svetlo modra" starts with BK.
   the wire with claude_work\artnet_compare.py.
 - Restart proof: `claude_work\swap.ps1` (normal close; `-NewExe <path> -KeepAs <sha>` swaps the exe
   without the old BK's close) + `swap_analyse.py` (every frame to both nodes, counts darker channels).
+- **Crash dumps:** songs-snv has no debugger. `claude_work\dump_first.py` / `dump_stack.py` read a dump with
+  Windows' own dbghelp and the PDB of that exact build (CI artifact). The dump of a crash in the crash
+  handler hides the first fault: `dump_first.py` finds it (#30).
 - A second launch of BlinderKitten.exe does not start a second BK: the running one reloads the show.
