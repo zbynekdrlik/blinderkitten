@@ -938,11 +938,18 @@ def glide_check(exe, show, ids=(202, 205), beats=4.0, beat=0.5, taps=9, tol=0.06
 
 def step_times(frames, channels=10, jump=5):
     """Times of the steps of a chaser. frames: [(time, dmx)] of one universe; a step changes many
-    channels by more than jump at once."""
-    out = []
+    channels by more than jump at once. BK sends while it still computes, so a step can spread over two
+    frames: a change right after another one that moves none of the same channels is the rest of it."""
+    out, before = [], set()
     for (_, a), (t, b) in itertools.pairwise(frames):
-        if sum(abs(x - y) > jump for x, y in zip(a, b)) >= channels:
+        moved = {i for i, (x, y) in enumerate(zip(a, b)) if abs(x - y) > jump}
+        if len(moved) < channels:
+            before = set()
+        elif before and not moved & before:
+            before |= moved
+        else:
             out.append(t)
+            before = moved
     return out
 
 
