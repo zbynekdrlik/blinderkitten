@@ -997,7 +997,7 @@ def chase_check(exe, show, per_tap, cuelist=78, tap_every=0.5, taps=9, late=0.06
         parts = [off[i * len(off) // 5:(i + 1) * len(off) // 5] or [9.0] for i in range(5)]
         print("CHASE: off the beat, in beats, for every fifth of the time: "
               + ", ".join(f"{min(p):+.2f}..{max(p):+.2f}" for p in parts), flush=True)
-        if abs(len(steps) - run / beat) > max(1, 0.03 * run / beat):
+        if abs(len(steps) - run / beat) > max(1, 0.05 * run / beat):  # two quick steps within one frame are not seen
             raise SystemExit("the chaser does not make the tapped number of steps")
         if beat > 2 * late and max(abs(x) for x in off) * beat > late:
             raise SystemExit("the steps are not on the tapped beat")
