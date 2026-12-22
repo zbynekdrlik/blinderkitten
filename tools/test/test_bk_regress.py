@@ -235,6 +235,6 @@ def test_step_times_counts_a_step_split_over_two_frames_once():
     """Measured on songs-snv: 144 channels, 79 in one frame and the other 65 in the next (#36)."""
     a, b = bytes([0] * 40), bytes([90] * 40)
     split = bytes([90] * 22 + [0] * 18)
-    assert bk_regress.step_times([(0.0, a), (0.5, split), (0.525, b), (1.0, a)]) == [0.5, 1.0]
+    assert r.step_times([(0.0, a), (0.5, split), (0.525, b), (1.0, a)]) == [0.5, 1.0]
     # two real steps in neighbouring frames move the same channels
-    assert bk_regress.step_times([(0.0, a), (0.5, b), (0.525, a)]) == [0.5, 0.525]
+    assert r.step_times([(0.0, a), (0.5, b), (0.525, a)]) == [0.5, 0.525]
