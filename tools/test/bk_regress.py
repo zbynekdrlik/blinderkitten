@@ -652,20 +652,25 @@ def busy(seconds=3600):
         pass
 
 
-def reload_stress(exe, show, rounds):
-    """0 = BK sends again after every one of the rounds of opening the show over itself, on a PC whose
-    cores are all busy (a brain loop then takes longer than BK used to wait for it)."""
+RELOAD_GAPS = (0.5, 1.0, 2.0, 4.0, 0.0)  # s between two opens: into the load, the fades and the held output
+
+
+def reload_stress(exe, show, rounds, loaded):
+    """0 = BK sends again after every one of the rounds of opening the show over itself several times in a
+    row, with so many processes keeping the CPU busy."""
     import multiprocessing
     socks = open_sockets()
     proc = launch(exe, show)
-    load = [multiprocessing.Process(target=busy, daemon=True) for _ in range(2 * (os.cpu_count() or 4))]
+    load = [multiprocessing.Process(target=busy, daemon=True) for _ in range(loaded)]
     try:
         wait_for_output(socks, proc)
         look = {p for p, _, _ in collect(socks, 12.0)}
         for p in load:
             p.start()
         for n in range(1, rounds + 1):
-            launch(exe, show).wait(120)
+            for gap in RELOAD_GAPS:
+                launch(exe, show).wait(120)
+                collect(socks, gap + n % 5 * 0.2)  # other moments of the load in every round
             opened, back = time.time(), set()
             collect(socks, 1.0)  # frames sent before the new show was opened
             while back != look and time.time() - opened < 90:
@@ -709,7 +714,7 @@ def reload_check(exe, show, settle=12.0):
             raise SystemExit("the settled look is all dark: nothing to check")
         connect().call("bk_save", {"path": os.path.abspath(show)})
         frames = []
-        for gap in (0.5, 1.0, 2.0, 4.0, 0.0):
+        for gap in RELOAD_GAPS:
             launch(exe, show).wait(60)  # exits by itself: the running BK opens the file
             frames += collect(socks, gap)
         # BK keeps the last look until the show is loaded and stands still, at most 8 s; the load
@@ -1305,7 +1310,7 @@ def main(argv):
     if cmd == "glide":
         return glide_check(argv[1], argv[2])
     if cmd == "reload-stress":
-        return reload_stress(argv[1], argv[2], int(argv[3]))
+        return reload_stress(argv[1], argv[2], int(argv[3]), int(argv[4]))
     if cmd == "reload":
         return reload_check(argv[1], argv[2])
     if cmd == "quit":
