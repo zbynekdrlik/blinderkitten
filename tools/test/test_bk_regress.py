@@ -223,3 +223,9 @@ def test_crash_files_are_only_the_new_ones(tmp_path):
         f.write_text("x")
     os.utime(old, (1000, 1000))
     assert r.crash_files(2000, str(tmp_path), str(tmp_path / "missing")) == [str(new)]
+
+
+def test_step_times_counts_only_moves_of_many_channels():
+    left, right = bytes([30] * 50 + [0] * 462), bytes([0] * 50 + [30] * 462)
+    noise = bytes([31] + [30] * 49 + [0] * 462)
+    assert r.step_times([(0.0, left), (0.1, noise), (0.5, right), (0.6, right), (1.0, left)]) == [0.5, 1.0]

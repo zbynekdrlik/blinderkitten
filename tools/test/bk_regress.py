@@ -69,6 +69,7 @@ on and off (#20), and two sACN outputs to a host name arrive as two different E1
 thru adds three pass-through outputs to the main interface over MCP, each must send exactly the main
 universe, also after the show is saved and BK is started again with it (#27).
 """
+import itertools
 import json
 import os
 import select
@@ -935,6 +936,73 @@ def glide_check(exe, show, ids=(202, 205), beats=4.0, beat=0.5, taps=9, tol=0.06
         proc.wait()
 
 
+def step_times(frames, channels=10, jump=5):
+    """Times of the steps of a chaser. frames: [(time, dmx)] of one universe; a step changes many
+    channels by more than jump at once."""
+    out = []
+    for (_, a), (t, b) in itertools.pairwise(frames):
+        if sum(abs(x - y) > jump for x, y in zip(a, b)) >= channels:
+            out.append(t)
+    return out
+
+
+def chase_check(exe, show, cuelist=78, beat=0.5, taps=9, tol=0.08, run=25.0):
+    """0 = the steps of a tapped chaser cuelist (TIK-TAK on the LED bars) land on the tapped beat and are
+    still on it after run seconds (#36)."""
+    sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
+    import bk_mcp
+    socks = open_sockets()
+    osc = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    proc = launch(exe, show)
+    try:
+        wait_for_output(socks, proc)
+        collect(socks, 5.0)
+        with open(bk_mcp.default_token_file(), encoding="utf-8") as f:
+            client = bk_mcp.Client(f.read().strip()).connect()
+        manager = find(client, "Cuelist", address="/cuelist")["handle"]
+        items = client.call("organic_browse", {"scope": manager, "limit": 200})["items"]
+        handle = next(i["handle"] for i in items if i["name"].split(" ")[0] == str(cuelist))
+        options = next(i["handle"] for i in client.call("organic_browse", {"scope": handle, "limit": 200})["items"]
+                       if i["name"].lower() == "chaser options")
+        set_param(client, options, "Speed", 90)
+        set_param(client, options, "Step per hits", 1)
+        tap = children(client, options)["Tap tempo"]["handle"]
+        osc.sendto(osc_message(f"/cuelist/{cuelist}/go"), OSC_ADDR)
+        collect(socks, 1.3)
+        tapped, first = [], time.perf_counter()
+        for n in range(taps):
+            while time.perf_counter() < first + n * beat:
+                time.sleep(0.002)
+            client.call("organic_trigger", {"handle": tap})
+            tapped.append(time.perf_counter() - n * beat)
+        beat_one = sum(tapped) / len(tapped)
+        collect(socks, 2 * beat)
+        frames, end = {}, time.perf_counter() + run
+        while time.perf_counter() < end:
+            for port, uni, dmx in collect(socks, 0.005):
+                frames.setdefault((port, uni), []).append((time.perf_counter(), dmx))
+        steps = max((step_times(f) for f in frames.values()), key=len)
+        off = [((t - beat_one) / beat + 0.5) % 1.0 - 0.5 for t in steps]
+        speed = children(client, options)["Speed"]["value"]
+        print(f"CHASE: {len(steps)} steps in {run:.0f} s, tapped {run / beat:.0f}, speed {speed:.1f} per minute", flush=True)
+        if not off:
+            raise SystemExit("the chaser made no step: nothing to check")
+        parts = [off[i * len(off) // 5:(i + 1) * len(off) // 5] or [9.0] for i in range(5)]
+        print("CHASE: off the beat, in beats, for every fifth of the time: "
+              + ", ".join(f"{min(p):+.2f}..{max(p):+.2f}" for p in parts), flush=True)
+        if abs(len(steps) - run / beat) > 1:
+            raise SystemExit("the chaser does not make one step per tapped beat")
+        if max(abs(x) for x in off) > tol + 0.05 / beat:  # 50 ms: one frame, one brain loop, the read
+            raise SystemExit("the steps are not on the tapped beat")
+        return 0
+    except BaseException:
+        bk_state(proc, "chase")
+        raise
+    finally:
+        proc.kill()
+        proc.wait()
+
+
 def find(client, query, scope=None, address=None):
     args = {"query": query, "limit": 200}
     if scope:
@@ -1343,6 +1411,8 @@ def main(argv):
         return live_check(argv[1], argv[2])
     if cmd == "midi-quit":
         return midi_quit_check(argv[1], argv[2])
+    if cmd == "chase":
+        return chase_check(argv[1], argv[2])
     if cmd == "glide":
         return glide_check(argv[1], argv[2])
     if cmd == "reload-stress":
