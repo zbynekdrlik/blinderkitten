@@ -15,6 +15,7 @@ unpatched build and once with ours, then compare the two recordings.
     bk_regress.py restart <BlinderKitten.exe> <show.olga>
     bk_regress.py reload <BlinderKitten.exe> <show.olga>
     bk_regress.py phase <BlinderKitten.exe> <show.olga>
+    bk_regress.py glide <BlinderKitten.exe> <show.olga>
     bk_regress.py features <BlinderKitten.exe> <show.olga>
     bk_regress.py thru <BlinderKitten.exe> <show.olga> <out.olga>
 
@@ -51,6 +52,9 @@ back. Then it opens a damaged show and adds an output: BK must send again, not s
 
 phase checks that effects follow the tap-tempo beat (#31): two effects are tapped together, started
 0.37 s apart, and must stand at the same point of their cycle ("Current Position").
+
+glide taps the tempo while two effects of 4 beats per cycle run: neither may jump or restart, and
+one cycle later both must stand on the tapped beat, the first tap being beat 1 (#36).
 
 features checks bk-patch/0004 over MCP: a virtual button with the target type Stamp switches a stamp
 on and off (#20), and two sACN outputs to a host name arrive as two different E1.31 sources (#27).
@@ -588,6 +592,79 @@ def phase_check(exe, show, ids=(202, 205), gap=0.37, tol=0.06):
         proc.wait()
 
 
+def glide_check(exe, show, ids=(202, 205), beats=4.0, beat=0.5, taps=9, tol=0.06):
+    """0 = tapping while two effects run lets them glide onto the shared beat, no jump (#36)."""
+    sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
+    import bk_mcp
+    socks = open_sockets()
+    proc = launch(exe, show)
+    try:
+        wait_for_output(socks, proc)
+        collect(socks, 5.0)
+        with open(bk_mcp.default_token_file(), encoding="utf-8") as f:
+            client = bk_mcp.Client(f.read().strip()).connect()
+        manager = find(client, "Effect", address="/effect")["handle"]
+        fx = {}
+        for it in client.call("organic_browse", {"scope": manager, "limit": 200})["items"]:
+            head = it["name"].split(" ")[0]
+            if head.isdigit() and int(head) in ids:
+                fx[int(head)] = it["handle"]
+        if sorted(fx) != sorted(ids):
+            raise SystemExit(f"effects {ids} not in the show: {sorted(fx)}")
+        for h in fx.values():
+            set_param(client, h, "Beat by cycles", beats)
+            set_param(client, h, "Speed", 60.0 / beat / beats)
+        trig = {i: children(client, h) for i, h in fx.items()}
+
+        def position(i):
+            return time.perf_counter(), children(client, fx[i])["Current Position"]["value"]
+
+        for i in ids:  # running, out of phase with each other and with the taps
+            client.call("organic_trigger", {"handle": trig[i]["Start"]["handle"]})
+            time.sleep(0.8)
+        cycle = beat * beats
+        first = time.perf_counter()
+        samples = {i: [position(i)] for i in ids}
+        for n in range(taps):
+            while time.perf_counter() < first + n * beat:
+                time.sleep(0.002)
+            for i in ids:
+                client.call("organic_trigger", {"handle": trig[i]["Tap tempo"]["handle"]})
+            while time.perf_counter() < first + (n + 0.75) * beat:
+                for i in ids:
+                    samples[i].append(position(i))
+        problems = []
+        for i in ids:
+            moved, worst = 0.0, 0.0
+            for (t0, p0), (t1, p1) in zip(samples[i], samples[i][1:]):
+                step = (p1 - p0) % 1.0
+                moved += step
+                worst = max(worst, step - 1.5 * (t1 - t0) / cycle)
+            expected = (samples[i][-1][0] - samples[i][0][0]) / cycle
+            print(f"GLIDE: effect {i} moved {moved:.2f} cycles while tapping, tempo gives {expected:.2f}, "
+                  f"largest step over 1.5x speed {worst:.3f}, {len(samples[i])} samples", flush=True)
+            if worst > tol:
+                problems.append(f"effect {i} jumps while the tempo is tapped")
+            if abs(moved - expected) > 0.6:
+                problems.append(f"effect {i} does not run on while the tempo is tapped")
+        time.sleep(cycle)
+        for i in ids:
+            t, p = position(i)
+            d = phase_diff(p, (t - first) / cycle % 1.0)
+            print(f"GLIDE: effect {i} is {d:.3f} of a cycle off the tapped beat (limit {tol})", flush=True)
+            if d > tol:
+                problems.append(f"effect {i} is not on the tapped beat")
+        if problems:
+            raise SystemExit("; ".join(problems))
+        return 0
+    except BaseException:
+        bk_state(proc, "glide")
+        raise
+    finally:
+        proc.kill()
+        proc.wait()
+
+
 def find(client, query, scope=None, address=None):
     args = {"query": query, "limit": 200}
     if scope:
@@ -842,6 +919,8 @@ def main(argv):
         return restart_check(argv[1], argv[2])
     if cmd == "phase":
         return phase_check(argv[1], argv[2])
+    if cmd == "glide":
+        return glide_check(argv[1], argv[2])
     if cmd == "reload":
         return reload_check(argv[1], argv[2])
     if cmd == "quit":
