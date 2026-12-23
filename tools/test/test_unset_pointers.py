@@ -41,3 +41,11 @@ def test_class_without_a_source_file(tmp_path):
 def test_every_on_callback_counts():
     source = "void A::onExternalParameterValueChanged(Parameter* p) { if (p == mode) {} }\n"
     assert u.unset(HEADER, source) == ["mode"]
+
+
+def test_const_members_start_values_with_brackets_and_comments_in_the_list():
+    header = "class A {\n    const Foo* c;\n    Foo *a = new Foo(1, 2), *b;\n    Foo *d, // first\n        *e;\n};\n"
+    source = "void A::onX(Foo* p) { if (p == a || p == b || p == c || p == d || p == e) {} }\n"
+    assert u.unset(header, source) == ["c", "b", "d", "e"]
+    out = u.fixed(header, ["c", "b", "d", "e"])
+    assert out.count("= nullptr") == 4 and "*a = new Foo(1, 2), *b = nullptr;" in out and "*d = nullptr, // first" in out
