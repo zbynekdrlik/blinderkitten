@@ -243,3 +243,10 @@ def test_step_times_counts_a_step_split_over_two_frames_once():
 def test_step_times_keeps_steps_apart_that_share_no_channel():
     a, b, c = bytes([0] * 40), bytes([90] * 20 + [0] * 20), bytes([90] * 40)
     assert r.step_times([(0.0, a), (0.5, b), (1.0, c)]) == [0.5, 1.0]
+
+
+def test_step_count_limits():
+    assert r.step_count_ok(49, 50, True) and r.step_count_ok(51, 50, True)
+    assert not r.step_count_ok(48, 50, True) and not r.step_count_ok(52, 50, True)
+    assert r.step_count_ok(560, 575, False) and r.step_count_ok(580, 575, False)
+    assert not r.step_count_ok(550, 575, False) and not r.step_count_ok(585, 575, False)

@@ -11,9 +11,11 @@ import pathlib
 import re
 import sys
 
-MEMBER = re.compile(r"^([ \t]*(?:[\w:<>,]+)\s*\*\s*(\w+))(\s*;)", re.MULTILINE)
-CALLBACK = re.compile(r"^void \w+::(?:onContainerParameterChanged|onControllableFeedbackUpdate|parameterValueChanged)"
-                      r"\w*\([^)]*\)[^{;]*\{", re.MULTILINE)
+NAME = r"\*\s*\w+(?:\s*=(?:\([^()]*\)|[^,;()])+)?"
+COMMA = r"\s*,(?:[ \t]*//[^\n]*)?\s*"
+MEMBER = re.compile(rf"^([ \t]*(?:const\s+)?[\w:<>,]+\s*)({NAME}(?:{COMMA}{NAME})*)(?=\s*;)", re.MULTILINE)
+UNSET = re.compile(r"(\*\s*(\w+))(?=\s*(?:,|$))")
+CALLBACK = re.compile(r"\bvoid\s+(?:\w+::)*(?:on[A-Z]|parameterValueChanged)\w*\([^)]*\)[^{;]*\{")
 
 
 def bodies(source):
@@ -27,26 +29,26 @@ def bodies(source):
 
 
 def unset(header, source):
-    """Pointer members of the header without a start value that a callback in the source reads."""
-    words = set(re.findall(r"\w+", " ".join(bodies(source))))
-    return [m[2] for m in MEMBER.finditer(header) if m[2] in words]
+    """Pointer members of the header without a start value that a callback in the header or the source reads."""
+    words = set(re.findall(r"\w+", " ".join([*bodies(header), *bodies(source)])))
+    return [n[2] for m in MEMBER.finditer(header) for n in UNSET.finditer(m[2]) if n[2] in words]
 
 
 def fixed(header, names):
-    return MEMBER.sub(lambda m: f"{m[1]} = nullptr{m[3]}" if m[2] in names else m[0], header)
+    def start(n):
+        return f"{n[1]} = nullptr" if n[2] in names else n[1]
+    return MEMBER.sub(lambda m: m[1] + UNSET.sub(start, m[2]), header)
 
 
 def main(argv):
     fix, found = "--fix" in argv, 0
-    sources = sorted(pathlib.Path(argv[0]).rglob("*.cpp"))
-    if not sources:
-        raise SystemExit(f"no sources in {argv[0]}")
-    for cpp in sources:
-        head = cpp.with_suffix(".h")
-        if not head.exists():
-            continue
+    heads = sorted(pathlib.Path(argv[0]).rglob("*.h"))
+    if not heads:
+        raise SystemExit(f"no headers in {argv[0]}")
+    for head in heads:
+        cpp = head.with_suffix(".cpp")
         header = head.read_bytes().decode("utf-8", "surrogateescape")
-        names = unset(header, cpp.read_bytes().decode("utf-8", "surrogateescape"))
+        names = unset(header, cpp.read_bytes().decode("utf-8", "surrogateescape") if cpp.exists() else "")
         if names:
             found += len(names)
             print(f"{head}: {' '.join(names)}")

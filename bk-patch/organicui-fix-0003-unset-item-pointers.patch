@@ -1,12 +1,16 @@
 diff --git a/assistant/AssistantController.h b/assistant/AssistantController.h
-index 88038f4..01cc458 100644
+index 88038f4..3713f17 100644
 --- a/assistant/AssistantController.h
 +++ b/assistant/AssistantController.h
-@@ -19,7 +19,7 @@ public:
+@@ -17,9 +17,9 @@ public:
+     BoolParameter* busy;
+     Trigger *send, *steer, *resumeUnfinished, *runQueue, *cancelRequest, *clearHistory, *newConversation, *openSettings;
      Trigger *explainProject, *findIssues, *buildWorkflow;
-     EnumParameter *accounts, *models, *access, *effort;
-     BoolParameter *advanced, *includeProjectContext;
+-    EnumParameter *accounts, *models, *access, *effort;
+-    BoolParameter *advanced, *includeProjectContext;
 -    StringParameter* folders;
++    EnumParameter *accounts = nullptr, *models, *access = nullptr, *effort;
++    BoolParameter *advanced = nullptr, *includeProjectContext;
 +    StringParameter* folders = nullptr;
      Trigger *signIn, *addAccount, *signOut, *refreshModels, *saveAccess, *usage;
      void refresh();
@@ -21,10 +25,10 @@ index 88038f4..01cc458 100644
      Controller& active() const { return *selected; }
      void onControllableFeedbackUpdate(ControllableContainer*, Controllable*) override;
 diff --git a/automation/Automation.h b/automation/Automation.h
-index b2c4db4..08b77cb 100644
+index b2c4db4..b74fd1a 100644
 --- a/automation/Automation.h
 +++ b/automation/Automation.h
-@@ -20,11 +20,11 @@ public:
+@@ -20,17 +20,17 @@ public:
  	Automation(const juce::String& name = "Automation", AutomationRecorder* recorder = nullptr, bool allowKeysOutside = false);
  	~Automation();
  
@@ -40,8 +44,15 @@ index b2c4db4..08b77cb 100644
  	Point2DParameter* viewValueRange;
  	bool allowKeysOutside;
  
+ 	float positionUnitSteps;
+ 
+-	AutomationRecorder* recorder;
++	AutomationRecorder* recorder = nullptr;
+ 	enum RangeRemapMode { ABSOLUTE_MODE, PROPORTIONAL };
+ 	EnumParameter* rangeRemapMode;
+ 
 diff --git a/automation/AutomationKey.h b/automation/AutomationKey.h
-index 11cfc60..6948c64 100644
+index 11cfc60..a14892b 100644
 --- a/automation/AutomationKey.h
 +++ b/automation/AutomationKey.h
 @@ -18,11 +18,11 @@ public:
@@ -51,9 +62,10 @@ index 11cfc60..6948c64 100644
 -    EnumParameter* easingType;
 +    EnumParameter* easingType = nullptr;
      std::unique_ptr<Easing> easing;
-     AutomationKey* nextKey;
+-    AutomationKey* nextKey;
 -    FloatParameter* position;
 -    FloatParameter* value;
++    AutomationKey* nextKey = nullptr;
 +    FloatParameter* position = nullptr;
 +    FloatParameter* value = nullptr;
  
@@ -149,6 +161,19 @@ index 120d225..c50bbe9 100644
  
  	juce::WeakReference<Parameter> currentInput;
  
+diff --git a/controllable/dashboard/DashboardTriggerItem.h b/controllable/dashboard/DashboardTriggerItem.h
+index 2b90d18..ccf12dd 100644
+--- a/controllable/dashboard/DashboardTriggerItem.h
++++ b/controllable/dashboard/DashboardTriggerItem.h
+@@ -8,7 +8,7 @@ public:
+ 	DashboardTriggerItem(Trigger* item = nullptr);
+ 	virtual ~DashboardTriggerItem();
+ 
+-	Trigger* trigger;
++	Trigger* trigger = nullptr;
+ 
+ 	ColorParameter * bgColor;
+ 	FileParameter * customImagePath;
 diff --git a/controllable/detective/ControllableDetectiveWatcher.h b/controllable/detective/ControllableDetectiveWatcher.h
 index a6988b1..38eeb76 100644
 --- a/controllable/detective/ControllableDetectiveWatcher.h
@@ -194,6 +219,24 @@ index ae6a427..1062d32 100644
  	FloatParameter * length;
  
  	std::unique_ptr<InspectableSelectionManager> customSelectionManager;
+diff --git a/dashboard/DashboardLinkItem.h b/dashboard/DashboardLinkItem.h
+index a9a232e..9de0a78 100644
+--- a/dashboard/DashboardLinkItem.h
++++ b/dashboard/DashboardLinkItem.h
+@@ -8,10 +8,10 @@ public:
+ 	DashboardLinkItem();
+ 	virtual ~DashboardLinkItem();
+ 
+-	TargetParameter * dashboardTarget;
++	TargetParameter * dashboardTarget = nullptr;
+ 	BoolParameter* setInNative;
+-	BoolParameter* setInClients;
+-	Trigger* launchTrigger;
++	BoolParameter* setInClients = nullptr;
++	Trigger* launchTrigger = nullptr;
+ 
+ 	void onContainerTriggerTriggered(Trigger * t) override;
+ 
 diff --git a/dashboard/SharedTextureDashboardItem.h b/dashboard/SharedTextureDashboardItem.h
 index ec1cbb8..60e6c06 100644
 --- a/dashboard/SharedTextureDashboardItem.h
@@ -222,33 +265,67 @@ index 64177e4..a8dd99e 100644
  	bool settingInspectable;
  
  	virtual void clearItem() override;
+diff --git a/inspectable/ui/Inspector.h b/inspectable/ui/Inspector.h
+index 29c9e97..a57cf38 100644
+--- a/inspectable/ui/Inspector.h
++++ b/inspectable/ui/Inspector.h
+@@ -24,7 +24,7 @@ public:
+ 	Inspector(InspectableSelectionManager* selectionManager = nullptr);
+ 	virtual ~Inspector();
+ 
+-	InspectableSelectionManager* selectionManager;
++	InspectableSelectionManager* selectionManager = nullptr;
+ 	juce::Array<Inspectable*> currentInspectables;
+ 	juce::Viewport vp;
+ 	std::unique_ptr<InspectableEditor> currentEditor;
 diff --git a/mcp/McpConnectionSettings.h b/mcp/McpConnectionSettings.h
-index ad105ff..322142e 100644
+index ad105ff..3dc7e0b 100644
 --- a/mcp/McpConnectionSettings.h
 +++ b/mcp/McpConnectionSettings.h
-@@ -13,7 +13,7 @@ public:
+@@ -12,10 +12,10 @@ public:
+     ~ConnectionSettings() override;
      Permissions& permissions;
      Server& server;
-     EnumParameter *clients, *profile;
+-    EnumParameter *clients, *profile;
 -    BoolParameter* advanced;
+-    StringParameter *clientName, *folders, *result, *activity;
+-    Trigger *create, *save, *rotate, *revoke, *copyToken, *forgetToken, *copyCodex, *copyClaude, *test;
++    EnumParameter *clients = nullptr, *profile = nullptr;
 +    BoolParameter* advanced = nullptr;
-     StringParameter *clientName, *folders, *result, *activity;
-     Trigger *create, *save, *rotate, *revoke, *copyToken, *forgetToken, *copyCodex, *copyClaude, *test;
++    StringParameter *clientName = nullptr, *folders = nullptr, *result = nullptr, *activity;
++    Trigger *create = nullptr, *save = nullptr, *rotate = nullptr, *revoke = nullptr, *copyToken = nullptr, *forgetToken = nullptr, *copyCodex = nullptr, *copyClaude = nullptr, *test = nullptr;
      void refreshClients(const String& selected = {});
+     String endpoint() const;
+     void onContainerParameterChanged(Parameter*) override;
 diff --git a/parrot/Parrot.h b/parrot/Parrot.h
-index 1509c21..fd7239c 100644
+index 1509c21..3bd329b 100644
 --- a/parrot/Parrot.h
 +++ b/parrot/Parrot.h
-@@ -22,7 +22,7 @@ public:
+@@ -22,24 +22,24 @@ public:
  	ControllableContainer targetsCC;
  	ParrotRecordManager recordManager;
  
 -	EnumParameter* currentRecordEnum;
+-	ParrotRecord* currentRecord;
 +	EnumParameter* currentRecordEnum = nullptr;
- 	ParrotRecord* currentRecord;
++	ParrotRecord* currentRecord = nullptr;
  
  	juce::HashMap<juce::WeakReference<Controllable>, int> dataMapPlayIndex;
-@@ -38,8 +38,8 @@ public:
+ 
+-	Trigger* startRecordTrigger;
+-	Trigger* stopRecordTrigger;
+-	Trigger* playTrigger;
+-	Trigger* pauseTrigger;
+-	Trigger* stopTrigger;
++	Trigger* startRecordTrigger = nullptr;
++	Trigger* stopRecordTrigger = nullptr;
++	Trigger* playTrigger = nullptr;
++	Trigger* pauseTrigger = nullptr;
++	Trigger* stopTrigger = nullptr;
+ 
+ 	BoolParameter* forceValueAtStartRecord;
+-	BoolParameter* trimToFirstData;
++	BoolParameter* trimToFirstData = nullptr;
  	BoolParameter* trimToLastData;
  
  	enum Status { IDLE, RECORDING, PLAYING };
@@ -280,18 +357,21 @@ index b9331f2..bacb437 100644
  	EnablingControllableContainer manualSendCC;
  	juce::OSCSender manualSender;
 diff --git a/script/Script.h b/script/Script.h
-index b669ee8..75fb33a 100644
+index b669ee8..da12930 100644
 --- a/script/Script.h
 +++ b/script/Script.h
-@@ -26,7 +26,7 @@ public:
+@@ -26,9 +26,9 @@ public:
  	bool forceDisabled; //for scripts that can not be disabled by users directly
  
  	juce::String* scriptTemplate;
 -	FileParameter* filePath;
 +	FileParameter* filePath = nullptr;
  	BoolParameter* logParam;
- 	Trigger* reload;
+-	Trigger* reload;
++	Trigger* reload = nullptr;
  	IntParameter* updateRate;
+ 
+ 	ScriptState state;
 diff --git a/settings/GlobalSettings.h b/settings/GlobalSettings.h
 index ea30ddf..506fb17 100644
 --- a/settings/GlobalSettings.h
