@@ -20,3 +20,24 @@ def test_exit_code(tmp_path):
     assert u.main([str(tmp_path)]) == 1
     assert u.main([str(tmp_path), "--fix"]) == 0
     assert u.main([str(tmp_path)]) == 0
+
+
+def test_several_members_on_one_line():
+    header = "class A {\n    Trigger *save, *load = nullptr, *send;\n};\n"
+    source = "void A::onContainerTriggerTriggered(Trigger* t) { if (t == save || t == load) {} else if (t == send) {} }\n"
+    assert u.unset(header, source) == ["save", "send"]
+    out = u.fixed(header, ["save", "send"])
+    assert "Trigger *save = nullptr, *load = nullptr, *send = nullptr;" in out
+
+
+def test_class_without_a_source_file(tmp_path):
+    head = tmp_path / "B.h"
+    head.write_text("class B {\n    void onContainerParameterChanged(Parameter* p) override { if (p == port) {} }\n    IntParameter* port;\n};\n")
+    assert u.main([str(tmp_path)]) == 1
+    assert u.main([str(tmp_path), "--fix"]) == 0
+    assert "port = nullptr;" in head.read_text()
+
+
+def test_every_on_callback_counts():
+    source = "void A::onExternalParameterValueChanged(Parameter* p) { if (p == mode) {} }\n"
+    assert u.unset(HEADER, source) == ["mode"]
