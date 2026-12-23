@@ -1,0 +1,522 @@
+diff --git a/Source/BKEngine.cpp b/Source/BKEngine.cpp
+index 4c438b1..121061b 100644
+--- a/Source/BKEngine.cpp
++++ b/Source/BKEngine.cpp
+@@ -9,6 +9,8 @@
+  */
+ #include "BKEngine.h"
+ #include "JuceHeader.h"
++#include "Common/ShowAsync.h"
++#include "Definitions/RunningTask.h"
+ 
+ 
+ // #include "Common/InputSystem/InputSystemManager.h"
+@@ -479,6 +481,12 @@ void BKEngine::clearInternal()
+ 	Brain::getInstance()->clear();
+ 
+ 	Brain::getInstance()->isClearing = true;
++	ShowAsync::showCleared();
++	{
++		// delayed cue tasks point to the tasks deleted below
++		ScopedLock lock(Brain::getInstance()->usingTasksCollection);
++		Brain::getInstance()->runningTasks.clear();
++	}
+ 	VirtualFaderColManager::getInstance()->clear();
+ 	VirtualButtonManager::getInstance()->clear();
+ 	SelectionMasterManager::getInstance()->clear();
+@@ -515,6 +523,7 @@ void BKEngine::clearInternal()
+ 	CarouselGridView::getInstance()->updateCells();
+ 	MapperGridView::getInstance()->updateCells();
+ 	Brain::getInstance()->isClearing = false;
++	ShowAsync::showCleared(); // also what other threads (MIDI, OSC) posted meanwhile
+ 	Brain::getInstance()->clear();
+ 	Brain::getInstance()->startThread(Thread::Priority::highest);
+ 	Brain::getInstance()->skipLoop = false;
+diff --git a/Source/Common/ShowAsync.h b/Source/Common/ShowAsync.h
+new file mode 100644
+index 0000000..826297b
+--- /dev/null
++++ b/Source/Common/ShowAsync.h
+@@ -0,0 +1,39 @@
++/*
++  ==============================================================================
++
++    ShowAsync.h
++
++    MessageManager::callAsync for functions that point into the show (cues, cuelists, commands...).
++    The brain, MIDI and OSC threads post them; opening another show deletes those objects before the
++    message is served, and the late call crashed BK (0xc0000005 in Cuelist::go, Cue::writeTimeStamp).
++    A call that was posted before the show was cleared is dropped.
++
++  ==============================================================================
++*/
++
++#pragma once
++#include "JuceHeader.h"
++#include <atomic>
++#include <functional>
++
++class ShowAsync
++{
++public:
++    static void call(std::function<void()> fn)
++    {
++        const int posted = show;
++        juce::MessageManager::callAsync([posted, fn = std::move(fn)]() { if (posted == show) fn(); });
++    }
++
++    static void callLater(int milliseconds, std::function<void()> fn)
++    {
++        const int posted = show;
++        juce::Timer::callAfterDelay(milliseconds, [posted, fn = std::move(fn)]() { if (posted == show) fn(); });
++    }
++
++    // message thread, while a show is being deleted
++    static void showCleared() { ++show; }
++
++private:
++    inline static std::atomic<int> show{ 0 };
++};
+diff --git a/Source/Definitions/Actions/CuelistAction.cpp b/Source/Definitions/Actions/CuelistAction.cpp
+index b6c491b..7f8f06e 100644
+--- a/Source/Definitions/Actions/CuelistAction.cpp
++++ b/Source/Definitions/Actions/CuelistAction.cpp
+@@ -12,6 +12,7 @@
+ #include "../Cuelist/Cuelist.h"
+ #include "../../Brain.h"
+ #include "BKEngine.h"
++#include "Common/ShowAsync.h"
+ 
+ CuelistAction::CuelistAction(var params) :
+     Action(params)
+@@ -304,19 +305,19 @@ void CuelistAction::setValueInternal(var value, String origin, int incrementInde
+ 
+     case CL_LOADCONTENT:
+         if (val == 1) {
+-            MessageManager::callAsync([target]() {target->loadContent(); });
++            ShowAsync::call([target]() {target->loadContent(); });
+         }
+         break;
+ 
+     case CL_LOADCONTENTWITHTRACKING:
+         if (val == 1) {
+-            MessageManager::callAsync([target]() {target->loadContentWithTracking(); });
++            ShowAsync::call([target]() {target->loadContentWithTracking(); });
+         }
+         break;
+ 
+     case CL_INSERTBEFORE:
+         if (val == 1) {
+-            MessageManager::callAsync([target]() {
++            ShowAsync::call([target]() {
+                 target->insertProgCueBefore();
+             });
+         }
+@@ -324,7 +325,7 @@ void CuelistAction::setValueInternal(var value, String origin, int incrementInde
+ 
+     case CL_INSERTAFTER:
+         if (val == 1) {
+-            MessageManager::callAsync([target]() {
++            ShowAsync::call([target]() {
+                 target->insertProgCueAfter();
+                 });
+         }
+@@ -332,7 +333,7 @@ void CuelistAction::setValueInternal(var value, String origin, int incrementInde
+ 
+     case CL_TAKESELECTION:
+         if (val == 1) {
+-            MessageManager::callAsync([target]() {
++            ShowAsync::call([target]() {
+                 target->takeSelection(nullptr);
+                 });
+         }
+@@ -340,7 +341,7 @@ void CuelistAction::setValueInternal(var value, String origin, int incrementInde
+ 
+     case CL_GO_ADD_TIMECODE:
+         if (val == 1) {
+-            MessageManager::callAsync([target]() {
++            ShowAsync::call([target]() {
+                 target->userGo();
+                 if (target->cueA != nullptr) {
+                     target->cueA->timecode.addWithCurrent();
+@@ -351,7 +352,7 @@ void CuelistAction::setValueInternal(var value, String origin, int incrementInde
+ 
+     case CL_GO_REPLACE_TIMECODE:
+         if (val == 1) {
+-            MessageManager::callAsync([target]() {
++            ShowAsync::call([target]() {
+                 target->userGo();
+                 if (target->cueA != nullptr) {
+                     target->cueA->timecode.replaceWithCurrent();
+diff --git a/Source/Definitions/Actions/GenericAction.cpp b/Source/Definitions/Actions/GenericAction.cpp
+index fbe1aad..c8627bc 100644
+--- a/Source/Definitions/Actions/GenericAction.cpp
++++ b/Source/Definitions/Actions/GenericAction.cpp
+@@ -9,6 +9,7 @@
+ */
+ 
+ #include "GenericAction.h"
++#include "Common/ShowAsync.h"
+ 
+ GenericAction::GenericAction(var params) :
+ 	Action(params)
+@@ -61,7 +62,7 @@ void GenericAction::triggerInternal()
+ 	{
+ 		if (value == nullptr) return;
+ 		Parameter* p = static_cast<Parameter*>(target->target.get());
+-		MessageManager::callAsync([this, p](){
++		ShowAsync::call([this, p](){
+ 			p->setValue(value->getValue());
+ 		});
+ 	}
+@@ -70,7 +71,7 @@ void GenericAction::triggerInternal()
+ 	case TRIGGER:
+ 	{
+ 		Trigger* t = static_cast<Trigger*>(target->target.get());
+-		MessageManager::callAsync([this, t]() {
++		ShowAsync::call([this, t]() {
+ 			t->trigger();
+ 		});
+ 	}
+diff --git a/Source/Definitions/Actions/InputPanelAction.cpp b/Source/Definitions/Actions/InputPanelAction.cpp
+index 8e56afe..7b180f3 100644
+--- a/Source/Definitions/Actions/InputPanelAction.cpp
++++ b/Source/Definitions/Actions/InputPanelAction.cpp
+@@ -19,6 +19,7 @@
+ #include "Definitions/Fixture/Fixture.h"
+ #include "Definitions/Group/Group.h"
+ #include "Definitions/ChannelFamily/ChannelFamilyManager.h"
++#include "Common/ShowAsync.h"
+ 
+ InputPanelAction::InputPanelAction(var params) :
+     Action(params)
+@@ -231,7 +232,7 @@ void InputPanelAction::setValueInternal(var value, String origin, int incrementI
+         break;
+     case IP_ORGANICLAYOUT:
+         if (val == 1) {
+-            MessageManager::callAsync([this](){
++            ShowAsync::call([this](){
+                 int commandId = 0x9000 + organicLayoutId->intValue() - 1;
+                 ShapeShifterManager::getInstance()->handleCommandID(commandId);
+                 }
+diff --git a/Source/Definitions/Command/Command.cpp b/Source/Definitions/Command/Command.cpp
+index 4bc9bd4..69343fd 100644
+--- a/Source/Definitions/Command/Command.cpp
++++ b/Source/Definitions/Command/Command.cpp
+@@ -25,6 +25,7 @@
+ #include "Definitions/Preset/Preset.h"
+ #include "Definitions/Fixture/Fixture.h"
+ #include "Definitions/Group/Group.h"
++#include "Common/ShowAsync.h"
+ 
+ struct CommandTimingParameters {
+ 	bool delayThru = false;
+@@ -1083,7 +1084,7 @@ float Command::getChannelValue(ChannelType* t, bool thru) {
+ void Command::explodeSelection(bool takeOutputValue)
+ {
+ 	if (!MessageManager::getInstance()->isThisTheMessageThread()) {
+-		MessageManager::callAsync([this, takeOutputValue](){explodeSelection(takeOutputValue);});
++		ShowAsync::call([this, takeOutputValue](){explodeSelection(takeOutputValue);});
+ 		return;
+ 	}
+ 	BaseManager<Command>* parentManager = dynamic_cast<BaseManager<Command>*>(parentContainer.get());
+diff --git a/Source/Definitions/Cue/Cue.cpp b/Source/Definitions/Cue/Cue.cpp
+index 98cf69b..c3256f7 100644
+--- a/Source/Definitions/Cue/Cue.cpp
++++ b/Source/Definitions/Cue/Cue.cpp
+@@ -19,6 +19,7 @@
+ #include "ChannelValue.h"
+ #include "Definitions/Group/Group.h"
+ #include "Definitions/Programmer/Programmer.h"
++#include "Common/ShowAsync.h"
+ 
+ Cue::Cue(var params) :
+ 	BaseItem(params.getProperty("name", "Cue 1")),
+@@ -136,7 +137,7 @@ void Cue::onContainerParameterChangedInternal(Parameter* p) {
+ 		if (this->parentContainer != nullptr && this->parentContainer->parentContainer != nullptr) {
+ 			checkParentCuelist();
+ 			parentCuelist->forceCueId(this, id->floatValue());
+-			MessageManager::callAsync([this]() {
++			ShowAsync::call([this]() {
+ 				parentCuelist->reorderCues(); 
+ 			});
+ 			sendChangeMessage();
+@@ -146,7 +147,7 @@ void Cue::onContainerParameterChangedInternal(Parameter* p) {
+ 		parentCuelist->go(parentCuelist->cueA, 0,0);
+ 	}
+ 	else if (p == chapterText) {
+-		MessageManager::getInstance()->callAsync([this](){
++		ShowAsync::call([this](){
+ 				checkParentCuelist();
+ 				parentCuelist->sendChangeMessage();
+ 				sendChangeMessage();
+@@ -209,7 +210,7 @@ void Cue::onControllableFeedbackUpdate(ControllableContainer* cc, Controllable*
+ void Cue::controllableStateChanged(Controllable* c)
+ {
+ 	if (c == chapterText) {
+-		MessageManager::getInstance()->callAsync([this]() {
++		ShowAsync::call([this]() {
+ 			checkParentCuelist();
+ 			parentCuelist->sendChangeMessage();
+ 			sendChangeMessage();
+@@ -498,7 +499,7 @@ void Cue::regroupCommands()
+ void Cue::takeSelection(Programmer* p)
+ {
+ 	if (p == nullptr) p = UserInputManager::getInstance()->getProgrammer(true);
+-	MessageManager::callAsync([this, p]() {
++	ShowAsync::call([this, p]() {
+ 		Command* cmd = p->currentUserCommand;
+ 		if (cmd == nullptr || !cmd -> userCanPressSelectionType) {
+ 			cmd = p->commands.addItem();
+@@ -519,7 +520,7 @@ void Cue::takeSelection(Programmer* p)
+ 
+ void Cue::loadContent(Programmer* p)
+ {
+-	MessageManager::callAsync([this, p](){
++	ShowAsync::call([this, p](){
+ 		if (p != nullptr) 
+ 			{
+ 			//p->clearAll();
+@@ -539,7 +540,7 @@ void Cue::loadContent(Programmer* p)
+ void Cue::loadContentWithTracking(Programmer* p)
+ {
+ 	if (!MessageManager::getInstance()->isThisTheMessageThread()) {
+-		MessageManager::getInstance()->callAsync([this, p](){loadContentWithTracking(p); });
++		ShowAsync::call([this, p](){loadContentWithTracking(p); });
+ 		return;
+ 	}
+ 	checkParentCuelist();
+@@ -589,7 +590,7 @@ void Cue::mergeContent(Programmer* p)
+ 
+ void Cue::writeTimeStamp()
+ {
+-	MessageManager::callAsync([this](){
++	ShowAsync::call([this](){
+ 		lastTriggeredTS->setValue(Time::getCurrentTime().formatted("%Y-%m-%d %H:%M:%S"));
+ 	});
+ }
+diff --git a/Source/Definitions/Cuelist/Cuelist.cpp b/Source/Definitions/Cuelist/Cuelist.cpp
+index b414152..7238d66 100644
+--- a/Source/Definitions/Cuelist/Cuelist.cpp
++++ b/Source/Definitions/Cuelist/Cuelist.cpp
+@@ -21,6 +21,7 @@
+ #include "Definitions/Programmer/Programmer.h"
+ #include "Definitions/Group/Group.h"
+ #include "Definitions/Fixture/Fixture.h"
++#include "Common/ShowAsync.h"
+ 
+ int sortCues(Cue* A, Cue* B) {
+ 	String test = A->id->getValue() > B->id->getValue() ? "y" : "n";
+@@ -504,7 +505,7 @@ void Cuelist::afterLoadJSONDataInternal()
+ void Cuelist::userGo()
+ {
+ 	if (!MessageManager::getInstance()->isThisTheMessageThread()) {
+-		MessageManager::callAsync([this](){userGo();});
++		ShowAsync::call([this](){userGo();});
+ 		return;
+ 	}
+ 	userPressedGo = true;
+@@ -520,7 +521,7 @@ void Cuelist::userGo()
+ void Cuelist::userGo(Cue* c)
+ {
+ 	if (!MessageManager::getInstance()->isThisTheMessageThread()) {
+-		MessageManager::callAsync([this, c]() {userGo(c); });
++		ShowAsync::call([this, c]() {userGo(c); });
+ 		return;
+ 	}
+ 	userPressedGo = true;
+@@ -536,7 +537,7 @@ void Cuelist::userGo(Cue* c)
+ void Cuelist::userGo(float delay, float fade)
+ {
+ 	if (!MessageManager::getInstance()->isThisTheMessageThread()) {
+-		MessageManager::callAsync([this, delay, fade]() {userGo(delay, fade); });
++		ShowAsync::call([this, delay, fade]() {userGo(delay, fade); });
+ 		return;
+ 	}
+ 	userPressedGo = true;
+@@ -553,7 +554,7 @@ void Cuelist::userGo(float delay, float fade)
+ void Cuelist::userGo(Cue* c, float delay, float fade)
+ {
+ 	if (!MessageManager::getInstance()->isThisTheMessageThread()) {
+-		MessageManager::callAsync([this, c, delay, fade]() {userGo(c, delay, fade); });
++		ShowAsync::call([this, c, delay, fade]() {userGo(c, delay, fade); });
+ 		return;
+ 	}
+ 	userPressedGo = true;
+@@ -963,13 +964,13 @@ void Cuelist::go(Cue* c, float forcedDelay, float forcedFade) {
+ 	}
+ 
+ 	if (CuelistSheet::getInstance()->targetCuelist == this) {
+-		MessageManager::callAsync([this](){
++		ShowAsync::call([this](){
+ 			CuelistSheet::getInstance()->updateRunningCue();
+ 		});
+ 	}
+ 
+ 	//const MessageManagerLock mmLock;
+-	MessageManager::callAsync([this](){
++	ShowAsync::call([this](){
+ 		nextCue->resetValue();
+ 		nextCueId->resetValue();
+ 		fillTexts();
+diff --git a/Source/Definitions/Fixture/FixturePatchCorrection.cpp b/Source/Definitions/Fixture/FixturePatchCorrection.cpp
+index fd1160a..4a53dcb 100644
+--- a/Source/Definitions/Fixture/FixturePatchCorrection.cpp
++++ b/Source/Definitions/Fixture/FixturePatchCorrection.cpp
+@@ -13,6 +13,7 @@
+ #include "../ChannelFamily/ChannelFamilyManager.h"
+ #include "Fixture.h"
+ #include "Brain.h"
++#include "Common/ShowAsync.h"
+ 
+ FixturePatchCorrection::FixturePatchCorrection(var params) :
+ 	BaseItem(params.getProperty("name", "Correction")),
+@@ -83,6 +84,6 @@ void FixturePatchCorrection::afterLoadJSONDataInternal()
+ 	if (Brain::getInstance()->loadingIsRunning) {
+ 		return; // bug au load
+ 	}
+-	MessageManager::callAsync([this](){updateCorrection(); });
++	ShowAsync::call([this](){updateCorrection(); });
+ }
+ 
+diff --git a/Source/Definitions/Interface/interfaces/dmx/DMXInterface.cpp b/Source/Definitions/Interface/interfaces/dmx/DMXInterface.cpp
+index 1e68753..3934f43 100644
+--- a/Source/Definitions/Interface/interfaces/dmx/DMXInterface.cpp
++++ b/Source/Definitions/Interface/interfaces/dmx/DMXInterface.cpp
+@@ -16,6 +16,7 @@
+ #include "Programmer/Programmer.h"
+ #include "Fixture/Fixture.h"
+ #include "FixtureType/FixtureTypeChannel.h"
++#include "Common/ShowAsync.h"
+ 
+ DMXInterface::DMXInterface() :
+ 	Interface(getTypeString())
+@@ -390,7 +391,7 @@ void DMXInterface::repaintChannels(int chan, int n)
+ 			for (int i = 0; i < n; i++) {
+ 				int ad = chan + i;
+ 				tester->channelItems[ad]->value = dmxDevice->dmxDataOut[ad] / 255.;
+-				MessageManager::callAsync([this, ad]() {
++				ShowAsync::call([this, ad]() {
+ 					if (tester != nullptr) {
+ 						tester->channelItems[ad]->repaint();
+ 					}
+diff --git a/Source/Definitions/Interface/interfaces/midi/MIDIFeedback.cpp b/Source/Definitions/Interface/interfaces/midi/MIDIFeedback.cpp
+index 88ea54c..26be34e 100644
+--- a/Source/Definitions/Interface/interfaces/midi/MIDIFeedback.cpp
++++ b/Source/Definitions/Interface/interfaces/midi/MIDIFeedback.cpp
+@@ -14,6 +14,7 @@
+ #include "UI/VirtualButtons/VirtualButtonGrid.h"
+ #include "UI/VirtualFaders/VirtualFaderColGrid.h"
+ #include "MIDIFeedback.h"
++#include "Common/ShowAsync.h"
+ 
+ MIDIFeedback::MIDIFeedback() :
+     BaseItem("MIDI Feedback"),
+@@ -332,7 +333,7 @@ void MIDIFeedback::processFeedback(String address, var varValue, String origin,
+                 if (inter->TSLastReceived.contains(n) && inter->TSLastReceived.getReference(n) + 100 > now) 
+                 {
+                     inter->delayedValue.set(n, sendValue);
+-                    Timer::callAfterDelay(150, [this, n, sendChannel, sendPitch, sendValue, dev, logOutput](){
++                    ShowAsync::callLater(150, [this, n, sendChannel, sendPitch, sendValue, dev, logOutput](){
+                         if (inter->delayedValue.getReference(n) == sendValue) {
+                             inter->delayedValue.remove(n);
+                             if (logOutput) { LOG("send Note On chan " + String(sendChannel) + ", pitch " + String(sendPitch) + ", vel " + String(sendValue)); }
+@@ -356,7 +357,7 @@ void MIDIFeedback::processFeedback(String address, var varValue, String origin,
+                 if (inter->TSLastReceived.contains(n) && inter->TSLastReceived.getReference(n) + 100 > now)
+                 {
+                     inter->delayedValue.set(n, sendValue);
+-                    Timer::callAfterDelay(150, [this, n, sendChannel, sendPitch, sendValue, dev, logOutput]() {
++                    ShowAsync::callLater(150, [this, n, sendChannel, sendPitch, sendValue, dev, logOutput]() {
+                         if (inter->delayedValue.getReference(n) == sendValue) {
+                             inter->delayedValue.remove(n);
+                             if (logOutput) { LOG("send CC chan " + String(sendChannel) + ", number " + String(sendPitch) + ", val " + String(sendValue)); }
+@@ -381,7 +382,7 @@ void MIDIFeedback::processFeedback(String address, var varValue, String origin,
+                 if (inter->TSLastReceived.contains(n) && inter->TSLastReceived.getReference(n) + 100 > now)
+                 {
+                     inter->delayedValue.set(n, sendValue);
+-                    Timer::callAfterDelay(150, [this, n, sendChannel, sendPitch, sendValue, dev, logOutput]() {
++                    ShowAsync::callLater(150, [this, n, sendChannel, sendPitch, sendValue, dev, logOutput]() {
+                         if (inter->delayedValue.getReference(n) == sendValue) {
+                             inter->delayedValue.remove(n);
+                             if (logOutput) { LOG("send Pitch Wheel chan " + String(sendChannel) + ", val " + String(sendValue)); }
+diff --git a/Source/Definitions/Programmer/Programmer.cpp b/Source/Definitions/Programmer/Programmer.cpp
+index dac8695..304bd45 100644
+--- a/Source/Definitions/Programmer/Programmer.cpp
++++ b/Source/Definitions/Programmer/Programmer.cpp
+@@ -33,6 +33,7 @@ il faudrait que le formulaire soit pré rempli genre
+ #include "Definitions/Group/Group.h"
+ #include "Definitions/Preset/Preset.h"
+ #include "Definitions/Cuelist/Cuelist.h"
++#include "Common/ShowAsync.h"
+ 
+ 
+ 
+@@ -450,7 +451,7 @@ void Programmer::clearAll() {
+ void Programmer::clearCurrent() {
+ 
+ 	if (!MessageManager::getInstance()->isThisTheMessageThread()) {
+-		MessageManager::callAsync([this](){clearCurrent();});
++		ShowAsync::call([this](){clearCurrent();});
+ 		return;
+ 	}
+ 
+@@ -531,7 +532,7 @@ void Programmer::processUserInput(String s) {
+ 	const MessageManagerLock mmLock;
+ 	if (s == "clearall") 
+ 		{
+-		MessageManager::callAsync([this](){
++		ShowAsync::call([this](){
+ 			clearAll();
+ 			});
+ 		}
+diff --git a/Source/UI/VirtualFaders/VirtualFaderSlider.cpp b/Source/UI/VirtualFaders/VirtualFaderSlider.cpp
+index eee7d49..f77dba2 100644
+--- a/Source/UI/VirtualFaders/VirtualFaderSlider.cpp
++++ b/Source/UI/VirtualFaders/VirtualFaderSlider.cpp
+@@ -21,6 +21,7 @@
+ #include "Definitions/Carousel/Carousel.h"
+ #include "Definitions/Mapper/Mapper.h"
+ #include "Definitions/Tracker/Tracker.h"
++#include "Common/ShowAsync.h"
+ 
+ 
+ VirtualFaderSlider::VirtualFaderSlider(var params) :
+@@ -233,7 +234,7 @@ float VirtualFaderSlider::getTargetValue()
+ 
+ void VirtualFaderSlider::moved(float value, String origin, int incrementIndex, bool isRelative) {
+ 	if (!MessageManager::existsAndIsCurrentThread()) {
+-		MessageManager::callAsync([this, value, origin, incrementIndex, isRelative]
++		ShowAsync::call([this, value, origin, incrementIndex, isRelative]
+ 			{
+ 				moved(value, origin, incrementIndex, isRelative);
+ 			});
+diff --git a/Source/UserInputManager.cpp b/Source/UserInputManager.cpp
+index 08825ac..bda5307 100644
+--- a/Source/UserInputManager.cpp
++++ b/Source/UserInputManager.cpp
+@@ -39,6 +39,7 @@
+ #include "UI/BKColorPicker.h"
+ #include "UI/LayoutViewer.h"
+ #include "Definitions/Bundle/Bundle.h"
++#include "Common/ShowAsync.h"
+ 
+ 
+ juce_ImplementSingleton(UserInputManager);
+@@ -557,7 +558,7 @@ void UserInputManager::processMessage(const juce::OSCMessage& m, const juce::Str
+ 			float val = OSCHelpers::getFloatArg(m[0]);
+ 			if (encoderNum >= 0 && encoderNum < Encoders::getInstance()->encoders.size()) {
+ 				MessageManager::callAsync([encoderNum, val](){
+-					Encoders::getInstance()->encoders[encoderNum]->setValue(val);
++					if (encoderNum < Encoders::getInstance()->encoders.size()) Encoders::getInstance()->encoders[encoderNum]->setValue(val);
+ 				});
+ 			}
+ 		}
+@@ -730,7 +731,7 @@ void UserInputManager::encoderValueChanged(int index, float newValue, String ori
+ void UserInputManager::changeChannelValue(ChannelType* c, float newValue)
+ {
+ 	if (!MessageManager::getInstance()->isThisTheMessageThread()) {
+-		MessageManager::callAsync([this, c, newValue](){changeChannelValue(c, newValue);});
++		ShowAsync::call([this, c, newValue](){changeChannelValue(c, newValue);});
+ 		return;
+ 	}
+ 	targetCommand = getProgrammer(true)->currentUserCommand;

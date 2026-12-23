@@ -1,0 +1,84 @@
+diff --git a/Source/Definitions/Cuelist/Cuelist.cpp b/Source/Definitions/Cuelist/Cuelist.cpp
+index 7238d66..ace365c 100644
+--- a/Source/Definitions/Cuelist/Cuelist.cpp
++++ b/Source/Definitions/Cuelist/Cuelist.cpp
+@@ -22,6 +22,7 @@
+ #include "Definitions/Group/Group.h"
+ #include "Definitions/Fixture/Fixture.h"
+ #include "Common/ShowAsync.h"
++#include "Definitions/Effect/Effect.h"
+ 
+ int sortCues(Cue* A, Cue* B) {
+ 	String test = A->id->getValue() > B->id->getValue() ? "y" : "n";
+@@ -946,7 +947,7 @@ void Cuelist::go(Cue* c, float forcedDelay, float forcedFade) {
+ 
+ 	if (isChaser->getValue() && c != nullptr) {
+ 		c->TSAutoFollowStart = now;
+-		c->TSAutoFollowEnd = now + (chaserStepDuration * speedMultVal);
++		c->TSAutoFollowEnd = chaserStepEnd(now, chaserStepDuration * speedMultVal);
+ 		Brain::getInstance()->pleaseUpdate(c);
+ 
+ 	}
+@@ -2078,23 +2079,18 @@ void Cuelist::timecodeUpdated(int tc) {
+ 	}
+ }
+ 
++// The chaser taps the same beat as the effects (#36)
+ void Cuelist::tapTempo() {
+-	double now = Time::getMillisecondCounterHiRes();
+-	double delta = now - lastTapTempo;
+-	lastTapTempo = now;
+-	if (delta < 3000) {
+-		BKEngine* e = dynamic_cast<BKEngine*>(BKEngine::mainEngine);
+-		int historySize = e->tapTempoHistory->intValue();
+-		delta = delta / (double)chaserStepPerTap->getValue();
+-		tapTempoHistory.add(delta);
+-		while (tapTempoHistory.size() > historySize) tapTempoHistory.remove(0);
+-		delta = 0;
+-		for (int i = 0; i < tapTempoHistory.size(); i++) delta += tapTempoHistory[i];
+-		delta = delta / tapTempoHistory.size();
+-		double cpm = 60000. / delta;
+-		chaserSpeed->setValue(cpm);
+-	}
+-	else {
+-		tapTempoHistory.clear();
+-	}
+-}
+\ No newline at end of file
++	BKEngine* e = dynamic_cast<BKEngine*>(BKEngine::mainEngine);
++	if (!Effect::beatGrid.tap(Time::getMillisecondCounterHiRes(), e->tapTempoHistory->intValue())) return;
++	chaserSpeed->setValue(60000. * chaserStepPerTap->floatValue() / Effect::beatGrid.length());
++	beatTapped = true;
++}
++
++// After a tap the steps end on the lines of the beat grid. "now + duration" added up the brain loop by
++// which every step starts late, and the chaser fell behind the music.
++double Cuelist::chaserStepEnd(double now, double duration) {
++	double end = beatTapped ? Effect::beatGrid.stepEnd(now, duration, 1.0 / chaserStepPerTap->floatValue(), chaserAimed) : -1;
++	// not tapped, or the speed was changed by hand or by a multiplier: the chaser runs free
++	return end > 0 ? end : now + duration;
++}
+diff --git a/Source/Definitions/Cuelist/Cuelist.h b/Source/Definitions/Cuelist/Cuelist.h
+index 6bf2bd9..e2c7c44 100644
+--- a/Source/Definitions/Cuelist/Cuelist.h
++++ b/Source/Definitions/Cuelist/Cuelist.h
+@@ -9,6 +9,7 @@
+ */
+ 
+ #pragma once
++#include <atomic>
+ #include "JuceHeader.h"
+ #include "../Cue/Cue.h"
+ #include "../Cue/CueManager.h"
+@@ -76,8 +77,9 @@ public:
+     int chaserIsGoingBackward = false;
+     int chaserRemainingSteps = 0;
+     void tapTempo();
+-    double lastTapTempo;
+-    Array<double> tapTempoHistory;
++    std::atomic<bool> beatTapped{ false }; // this chaser follows the beat the operator taps (#36)
++    double chaserAimed = 0; // the beat grid line the running step ends on, ms
++    double chaserStepEnd(double now, double duration);
+ 
+     Trigger* goBtn;
+     Trigger* goBackBtn;

@@ -69,6 +69,7 @@ on and off (#20), and two sACN outputs to a host name arrive as two different E1
 thru adds three pass-through outputs to the main interface over MCP, each must send exactly the main
 universe, also after the show is saved and BK is started again with it (#27).
 """
+import itertools
 import json
 import os
 import select
@@ -195,6 +196,21 @@ def envelope(frames):
                 st[i] = max(st[i], abs(v - prev[i]))
         last[key] = dmx
     return env
+
+
+def arrived_late(frames):
+    """True when the frames show one move to a new look and nothing else: every changing channel only
+    rises or only falls. The Go of that step was served after the wait for a still output ended (run
+    51051169777, cuelist 76: 0 for a moment, then 216). A dark flash goes away and comes back: False."""
+    last, way = {}, {}
+    for port, uni, dmx in frames:
+        prev = last.get((port, uni))
+        if prev is not None and prev != dmx:
+            for i, (x, y) in enumerate(zip(prev, dmx)):
+                if x != y and way.setdefault((port, uni, i), y > x) != (y > x):
+                    return False
+        last[(port, uni)] = dmx
+    return bool(way)
 
 
 def compare(base, patched, tol=4):
@@ -356,20 +372,29 @@ def record(exe, show, out):
         result = {}
         wait_stable(socks)
         for name, before, after, settle, rec in steps:
-            for cmd in before:
-                osc.sendto(osc_message(*cmd), OSC_ADDR)
-            if settle is None:
-                waited = wait_stable(socks)
-            else:
-                collect(socks, settle)
-                waited = settle
-            rec = record_seconds(settle, rec, waited)
-            env = envelope(collect(socks, rec))
+            for attempt in (1, 2):
+                for cmd in before:
+                    osc.sendto(osc_message(*cmd), OSC_ADDR)
+                if settle is None:
+                    waited = wait_stable(socks)
+                else:
+                    collect(socks, settle)
+                    waited = settle
+                rec_s = record_seconds(settle, rec, waited)
+                frames = collect(socks, rec_s)
+                # a build that is late every time is late in the second try too, and that one counts
+                if attempt == 2 or settle is not None or waited >= STABLE_MAX or not arrived_late(frames):
+                    break
+                print(f"{name}: the look arrived only while recording, the step runs again", flush=True)
+                for cmd in after:
+                    osc.sendto(osc_message(*cmd), OSC_ADDR)
+                wait_stable(socks)
+            env = envelope(frames)
             for cmd in after:
                 osc.sendto(osc_message(*cmd), OSC_ADDR)
             wait_stable(socks)
             lit = sum(1 for e in env.values() for v in e[1] if v)
-            print(f"{name}: settled {waited:.1f} s, recorded {rec:.1f} s, {len(env)} universes, "
+            print(f"{name}: settled {waited:.1f} s, recorded {rec_s:.1f} s, {len(env)} universes, "
                   f"{lit} channels lit", flush=True)
             if proc.poll() is not None:
                 raise SystemExit(f"BK exited with code {proc.returncode:#x} during '{name}'")
@@ -616,6 +641,98 @@ def restart_check(exe, show, settle=12.0):
     return 1 if up or down or proc.returncode else 0
 
 
+def print_stacks(pid):
+    """Stacks of all threads and the held locks of a hung BK (cdb of the Windows SDK, symbols in run/pdb)."""
+    cdb = os.path.join(os.environ.get("ProgramFiles(x86)", ""), "Windows Kits", "10", "Debuggers", "x64", "cdb.exe")
+    if not os.path.exists(cdb):
+        print(f"no cdb at {cdb}: no stacks", flush=True)
+        return
+    subprocess.run([cdb, "-pv", "-p", str(pid), "-y", os.path.abspath("run/pdb"), "-c", "~*kn 40; !locks; qd"],
+                   stdin=subprocess.DEVNULL, timeout=300, check=False)
+
+
+def busy(seconds=3600):
+    end = time.time() + seconds
+    while time.time() < end:
+        pass
+
+
+RELOAD_GAPS = (0.5, 1.0, 2.0, 4.0, 0.0)  # s between two opens: into the load, the fades and the held output
+
+
+def crash_files(since, *folders):
+    """Files BK's crash handler or Windows wrote in the folders after the time since. BK stays alive after a
+    crash (its crash window runs a message loop) and may even go on sending."""
+    found = []
+    for folder in folders:
+        for name in os.listdir(folder) if os.path.isdir(folder) else []:
+            path = os.path.join(folder, name)
+            if (name.startswith("crashlog") or name.endswith(".dmp")) and os.path.getmtime(path) >= since:
+                found.append(path)
+    return sorted(found)
+
+
+def reload_stress(exe, show, ports, rounds, loaded):
+    """0 = after every one of the rounds of opening the show over itself several times in a row, with so
+    many processes keeping the CPU busy, BK sends again on every port and has not crashed."""
+    import multiprocessing
+    socks = open_sockets()
+    folders = (os.path.dirname(os.path.abspath(show)), os.path.abspath("run/dumps"),
+               os.path.join(os.path.expanduser("~"), "Documents"))
+    since = time.time() - 1
+    proc = launch(exe, show)
+    copies = []
+    load = [multiprocessing.Process(target=busy, daemon=True) for _ in range(loaded)]
+
+    def failed(n, why):
+        for p in load:
+            if p.is_alive():
+                p.kill()
+        print(f"RELOAD ROUND {n}: {why}", flush=True)
+        bk_state(proc, "reload-stress")
+        if proc.poll() is None:
+            print_stacks(proc.pid)
+        return SystemExit(f"round {n}: {why}")
+
+    try:
+        wait_for_output(socks, proc)
+        look = {p: dmx for p, _, dmx in collect(socks, 12.0)}
+        if not any(v for dmx in look.values() for v in dmx):
+            raise SystemExit("the settled look is all dark: nothing to check")
+        if len(look) != ports:
+            raise SystemExit(f"BK sends on {sorted(look)}, expected {ports} ports")
+        for p in load:
+            p.start()
+        for n in range(1, rounds + 1):
+            for gap in RELOAD_GAPS:
+                copies.append(launch(exe, show))
+                try:
+                    copies[-1].wait(120)  # exits by itself: the running BK opens the file
+                except subprocess.TimeoutExpired:
+                    raise failed(n, "the running BK does not take the show, the second copy stays open") from None
+                collect(socks, gap + n % 5 * 0.2)  # other moments of the load in every round
+            opened, back = time.time(), set()
+            collect(socks, 0.2)  # frames sent before the new show was opened
+            held = not collect(socks, 0.5)  # the output stands still only while a show opens
+            while back != set(look) and time.time() - opened < 90:
+                back |= {p for p, _, _ in collect(socks, 0.5)}
+            print(f"RELOAD ROUND {n}: {len(back)} of {len(look)} ports sending "
+                  f"{time.time() - opened:.1f} s after the open", flush=True)
+            crashed = crash_files(since, *folders)
+            if crashed or proc.poll() is not None:
+                raise failed(n, f"BK crashed: {crashed}")
+            if back != set(look):
+                raise failed(n, "the output stays held")
+            if not held:
+                raise failed(n, "the output never stood still: the show was not opened, the round checks nothing")
+        return 0
+    finally:
+        for p in load + [proc] + copies:
+            if (p.poll() is None) if isinstance(p, subprocess.Popen) else p.is_alive():
+                p.kill()
+        proc.wait()
+
+
 def reload_check(exe, show, settle=12.0):
     """0 = opening a show over a running one shows no blackout and never leaves the output held."""
     sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
@@ -634,7 +751,7 @@ def reload_check(exe, show, settle=12.0):
             raise SystemExit("the settled look is all dark: nothing to check")
         connect().call("bk_save", {"path": os.path.abspath(show)})
         frames = []
-        for gap in (0.5, 1.0, 2.0, 4.0, 0.0):
+        for gap in RELOAD_GAPS:
             launch(exe, show).wait(60)  # exits by itself: the running BK opens the file
             frames += collect(socks, gap)
         # BK keeps the last look until the show is loaded and stands still, at most 8 s; the load
@@ -813,6 +930,98 @@ def glide_check(exe, show, ids=(202, 205), beats=4.0, beat=0.5, taps=9, tol=0.06
         return 0
     except BaseException:
         bk_state(proc, "glide")
+        raise
+    finally:
+        proc.kill()
+        proc.wait()
+
+
+def step_times(frames, channels=10, jump=5):
+    """Times of the steps of a chaser. frames: [(time, dmx)] of one universe; a step changes many
+    channels by more than jump at once. BK sends while it still computes, so a step can spread over two
+    frames: a change within 40 ms of another one that moves none of the same channels is the rest of it."""
+    out, before = [], set()
+    for (_, a), (t, b) in itertools.pairwise(frames):
+        moved = {i for i, (x, y) in enumerate(zip(a, b)) if abs(x - y) > jump}
+        if len(moved) < channels:
+            before = set()
+        elif before and t - out[-1] < 0.04 and not moved & before:
+            before |= moved
+        else:
+            out.append(t)
+            before = moved
+    return out
+
+
+def chase_check(exe, show, per_tap, cuelist=78, tap_every=0.5, taps=9, late=0.065, run=25.0):
+    """0 = the steps of a tapped chaser cuelist (TIK-TAK on the LED bars) land on the tapped beat and are
+    still on it after run seconds (#36). per_tap = steps per tap; late = seconds a step may be off: one
+    DMX frame, one brain loop and the read. Steps shorter than twice that are only counted."""
+    sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
+    import bk_mcp
+    socks = open_sockets()
+    osc = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    proc = launch(exe, show)
+    try:
+        wait_for_output(socks, proc)
+        collect(socks, 5.0)
+        with open(bk_mcp.default_token_file(), encoding="utf-8") as f:
+            client = bk_mcp.Client(f.read().strip()).connect()
+        manager = find(client, "Cuelist", address="/cuelist")["handle"]
+        items = client.call("organic_browse", {"scope": manager, "limit": 200})["items"]
+        handle = next(i["handle"] for i in items if i["name"].split(" ")[0] == str(cuelist))
+        options = next(i["handle"] for i in client.call("organic_browse", {"scope": handle, "limit": 200})["items"]
+                       if i["name"].lower() == "chaser options")
+        set_param(client, options, "Speed", 90)
+        set_param(client, options, "Step per hits", per_tap)
+        tap = children(client, options)["Tap tempo"]["handle"]
+        osc.sendto(osc_message("/cuelist/11/go"), OSC_ADDR)  # Farby: without a colour the LED bars stay dark
+        collect(socks, 4.0)
+        osc.sendto(osc_message(f"/cuelist/{cuelist}/go"), OSC_ADDR)
+        collect(socks, 1.3)
+        tapped, first = [], time.perf_counter()
+        for n in range(taps):
+            while time.perf_counter() < first + n * tap_every:
+                time.sleep(0.002)
+            client.call("organic_trigger", {"handle": tap})
+            tapped.append(time.perf_counter() - n * tap_every)
+        beat = tap_every / per_tap  # one step
+        middle = sum(tapped) / len(tapped) + (taps - 1) / 2 * tap_every
+        collect(socks, 2 * tap_every)
+        frames, end = {}, time.perf_counter() + run
+        while time.perf_counter() < end:
+            for port, uni, dmx in collect(socks, 0.005):
+                frames.setdefault((port, uni), []).append((time.perf_counter(), dmx))
+        steps = max((step_times(f) for f in frames.values()), key=len)
+        speed = children(client, options)["Speed"]["value"]
+        # The taps of this check are uneven by some ms, so the tempo BK takes from them is not exactly the
+        # intended one, and the steps are measured against the tempo BK took, from the middle of the taps on.
+        if abs(speed * beat / 60 - 1) > 0.005:
+            raise SystemExit(f"tapped {60 / beat:.1f} steps per minute, BK took {speed:.1f}")
+        beat = 60 / speed
+        lead = (taps - 1) / 2 * per_tap  # steps from the first tap to the middle one
+        off = [((t - middle) / beat + lead + 0.5) % 1.0 - 0.5 for t in steps]
+        print(f"CHASE: {len(steps)} steps in {run:.0f} s, the tempo gives {run / beat:.0f}, speed {speed:.1f} per minute", flush=True)
+        moving = {f"{p}/{u}": sum(h - lo > 5 for lo, h in zip(*e[:2]))
+                  for (p, u), f in frames.items() for e in envelope([(p, u, d) for _, d in f]).values()}
+        print(f"CHASE: channels that move, by port and universe: {moving}", flush=True)
+        if not off:
+            raise SystemExit("the chaser made no step: nothing to check")
+        parts = [off[i * len(off) // 5:(i + 1) * len(off) // 5] or [9.0] for i in range(5)]
+        print("CHASE: off the beat, in beats, for every fifth of the time: "
+              + ", ".join(f"{min(p):+.2f}..{max(p):+.2f}" for p in parts), flush=True)
+        long = beat > 2 * late
+        # two quick steps within one frame are not seen, so quick steps get 3 % (measured 0.1 to 1.9 %; the code that lost beat lines missed 4.4 %)
+        extra = len(steps) - run / beat
+        if extra > max(1, 0.01 * run / beat) or -extra > (1 if long else 0.03 * run / beat):
+            raise SystemExit("the chaser does not make the tapped number of steps")
+        if long and any(b - a < beat / 2 for a, b in itertools.pairwise(steps)):
+            raise SystemExit("a step is followed by another one at once")
+        if long and max(abs(x) for x in off) * beat > late:
+            raise SystemExit("the steps are not on the tapped beat")
+        return 0
+    except BaseException:
+        bk_state(proc, "chase")
         raise
     finally:
         proc.kill()
@@ -1227,8 +1436,12 @@ def main(argv):
         return live_check(argv[1], argv[2])
     if cmd == "midi-quit":
         return midi_quit_check(argv[1], argv[2])
+    if cmd == "chase":
+        return chase_check(argv[1], argv[2], float(argv[3]))
     if cmd == "glide":
         return glide_check(argv[1], argv[2])
+    if cmd == "reload-stress":
+        return reload_stress(argv[1], argv[2], int(argv[3]), int(argv[4]), int(argv[5]))
     if cmd == "reload":
         return reload_check(argv[1], argv[2])
     if cmd == "quit":

@@ -1,0 +1,384 @@
+diff --git a/assistant/AssistantController.h b/assistant/AssistantController.h
+index 88038f4..01cc458 100644
+--- a/assistant/AssistantController.h
++++ b/assistant/AssistantController.h
+@@ -19,7 +19,7 @@ public:
+     Trigger *explainProject, *findIssues, *buildWorkflow;
+     EnumParameter *accounts, *models, *access, *effort;
+     BoolParameter *advanced, *includeProjectContext;
+-    StringParameter* folders;
++    StringParameter* folders = nullptr;
+     Trigger *signIn, *addAccount, *signOut, *refreshModels, *saveAccess, *usage;
+     void refresh();
+     String currentError() const { return localError; }
+@@ -45,7 +45,7 @@ public:
+     explicit Hub(juce::Array<Controller*>);
+     ~Hub() override;
+     ControllableContainer settings {"AI Assistant"};
+-    EnumParameter* providers;
++    EnumParameter* providers = nullptr;
+     const juce::Array<Controller*> controllers;
+     Controller& active() const { return *selected; }
+     void onControllableFeedbackUpdate(ControllableContainer*, Controllable*) override;
+diff --git a/automation/Automation.h b/automation/Automation.h
+index b2c4db4..08b77cb 100644
+--- a/automation/Automation.h
++++ b/automation/Automation.h
+@@ -20,11 +20,11 @@ public:
+ 	Automation(const juce::String& name = "Automation", AutomationRecorder* recorder = nullptr, bool allowKeysOutside = false);
+ 	~Automation();
+ 
+-	FloatParameter* position;
+-	FloatParameter* length;
+-	FloatParameter* value;
++	FloatParameter* position = nullptr;
++	FloatParameter* length = nullptr;
++	FloatParameter* value = nullptr;
+ 
+-	Point2DParameter* valueRange;
++	Point2DParameter* valueRange = nullptr;
+ 	Point2DParameter* viewValueRange;
+ 	bool allowKeysOutside;
+ 
+diff --git a/automation/AutomationKey.h b/automation/AutomationKey.h
+index 11cfc60..6948c64 100644
+--- a/automation/AutomationKey.h
++++ b/automation/AutomationKey.h
+@@ -18,11 +18,11 @@ public:
+     AutomationKey(const float &position = 0, const float &value = 0);
+     ~AutomationKey();
+ 
+-    EnumParameter* easingType;
++    EnumParameter* easingType = nullptr;
+     std::unique_ptr<Easing> easing;
+     AutomationKey* nextKey;
+-    FloatParameter* position;
+-    FloatParameter* value;
++    FloatParameter* position = nullptr;
++    FloatParameter* value = nullptr;
+ 
+     void setEasing(Easing::Type type);
+     void setNextKey(AutomationKey* key);
+diff --git a/automation/curve/curve2D/Curve2D.h b/automation/curve/curve2D/Curve2D.h
+index 6c8d1cf..0b5dda9 100644
+--- a/automation/curve/curve2D/Curve2D.h
++++ b/automation/curve/curve2D/Curve2D.h
+@@ -17,7 +17,7 @@ public:
+     Curve2D(const juce::String &name = "Curve 2D");
+     ~Curve2D();
+ 
+-    FloatParameter* position;
++    FloatParameter* position = nullptr;
+     FloatParameter* length;
+     juce::Rectangle<float> bounds;
+ 
+diff --git a/automation/curve/curve2D/Curve2DKey.h b/automation/curve/curve2D/Curve2DKey.h
+index b3ad74e..5211a21 100644
+--- a/automation/curve/curve2D/Curve2DKey.h
++++ b/automation/curve/curve2D/Curve2DKey.h
+@@ -18,7 +18,7 @@ public:
+     Curve2DKey();
+     ~Curve2DKey();
+ 
+-    EnumParameter* easingType;
++    EnumParameter* easingType = nullptr;
+     std::unique_ptr<Easing2D> easing;
+     juce::WeakReference<Curve2DKey> nextKey;
+     bool isFirst;
+diff --git a/automation/easing/Easing.h b/automation/easing/Easing.h
+index 0dd112e..b58b46b 100644
+--- a/automation/easing/Easing.h
++++ b/automation/easing/Easing.h
+@@ -79,8 +79,8 @@ class CubicEasing :
+ {
+ public:
+ 	CubicEasing();
+-	Point2DParameter* anchor1;
+-	Point2DParameter* anchor2;
++	Point2DParameter* anchor1 = nullptr;
++	Point2DParameter* anchor2 = nullptr;
+ 
+ 	//for generating timeLUT
+ 	juce::Point<float> a;
+diff --git a/automation/parameter/ParameterAutomation.h b/automation/parameter/ParameterAutomation.h
+index 900946c..b5713c1 100644
+--- a/automation/parameter/ParameterAutomation.h
++++ b/automation/parameter/ParameterAutomation.h
+@@ -22,9 +22,9 @@ public:
+ 	ParameterAutomation(Parameter * parameter);
+ 	virtual ~ParameterAutomation();
+ 
+-	Parameter* timeParamRef;
+-	Parameter* lengthParamRef;
+-	Parameter* valueParamRef;
++	Parameter* timeParamRef = nullptr;
++	Parameter* lengthParamRef = nullptr;
++	Parameter* valueParamRef = nullptr;
+ 	ControllableContainer* automationContainer;
+ 
+ 	bool manualMode;
+@@ -63,7 +63,7 @@ public:
+ 	~ParameterNumberAutomation() {}
+ 
+ 	Automation automation;
+-	FloatParameter* length;
++	FloatParameter* length = nullptr;
+ 
+ 	void setLength(float value, bool stretch = false, bool stickToEnd = false) override;
+ 	void setAllowKeysOutside(bool value) override;
+diff --git a/automation/recorder/AutomationRecorder.h b/automation/recorder/AutomationRecorder.h
+index 120d225..c50bbe9 100644
+--- a/automation/recorder/AutomationRecorder.h
++++ b/automation/recorder/AutomationRecorder.h
+@@ -20,14 +20,14 @@ public:
+ 	AutomationRecorder();
+ 	~AutomationRecorder();
+ 
+-	TargetParameter * input;
++	TargetParameter * input = nullptr;
+ 	BoolParameter* normalize;
+-	BoolParameter * arm;
++	BoolParameter * arm = nullptr;
+ 	BoolParameter * autoDisarm;
+ 
+ 	enum SimplificationMethod { SIMPL_BEZIER, SIMPL_LINEAR, SIMPL_LINEAR_INTERACTIVE };
+-	EnumParameter* simplificationMethod;
+-	FloatParameter* simplificationTolerance;
++	EnumParameter* simplificationMethod = nullptr;
++	FloatParameter* simplificationTolerance = nullptr;
+ 
+ 	juce::WeakReference<Parameter> currentInput;
+ 
+diff --git a/controllable/detective/ControllableDetectiveWatcher.h b/controllable/detective/ControllableDetectiveWatcher.h
+index a6988b1..38eeb76 100644
+--- a/controllable/detective/ControllableDetectiveWatcher.h
++++ b/controllable/detective/ControllableDetectiveWatcher.h
+@@ -14,7 +14,7 @@ public:
+ 
+ 	juce::WeakReference<Controllable> controllable;
+ 
+-	TargetParameter* target;
++	TargetParameter* target = nullptr;
+ 	FloatParameter* watchTime;
+ 
+ 	struct WatcherData
+diff --git a/controllable/parameter/dashboard/DashboardParameterItem.h b/controllable/parameter/dashboard/DashboardParameterItem.h
+index c038962..bb0b872 100644
+--- a/controllable/parameter/dashboard/DashboardParameterItem.h
++++ b/controllable/parameter/dashboard/DashboardParameterItem.h
+@@ -14,10 +14,10 @@ public:
+ 	ColorParameter* bgColor;
+ 	ColorParameter* fgColor;
+ 	FileParameter* btImage;
+-	BoolParameter* useCustomRange;
+-	Point2DParameter* customRange;
+-	Point2DParameter* customRangeY;
+-	Point2DParameter* customRangeZ;
++	BoolParameter* useCustomRange = nullptr;
++	Point2DParameter* customRange = nullptr;
++	Point2DParameter* customRangeY = nullptr;
++	Point2DParameter* customRangeZ = nullptr;
+ 
+ 	bool hasCustomRange() const;
+ 	juce::var getRangeBound(bool maximum) const;
+diff --git a/controllable/parameter/gradient/GradientColorManager.h b/controllable/parameter/gradient/GradientColorManager.h
+index ae6a427..1062d32 100644
+--- a/controllable/parameter/gradient/GradientColorManager.h
++++ b/controllable/parameter/gradient/GradientColorManager.h
+@@ -32,7 +32,7 @@ public:
+ 	ColorParameter * currentColor;
+ 	juce::SpinLock gradientLock;
+ 
+-	FloatParameter * position;
++	FloatParameter * position = nullptr;
+ 	FloatParameter * length;
+ 
+ 	std::unique_ptr<InspectableSelectionManager> customSelectionManager;
+diff --git a/dashboard/SharedTextureDashboardItem.h b/dashboard/SharedTextureDashboardItem.h
+index ec1cbb8..60e6c06 100644
+--- a/dashboard/SharedTextureDashboardItem.h
++++ b/dashboard/SharedTextureDashboardItem.h
+@@ -20,8 +20,8 @@ public:
+     SharedTextureDashboardItem(juce::var params = juce::var());
+     ~SharedTextureDashboardItem();
+ 
+-	StringParameter* textureName;
+-    StringParameter* appName;
++	StringParameter* textureName = nullptr;
++    StringParameter* appName = nullptr;
+ 	SharedTextureReceiver* receiver;
+ 	BoolParameter* exposeOnWeb;
+ 
+diff --git a/inspectable/dashboard/DashboardInspectableItem.h b/inspectable/dashboard/DashboardInspectableItem.h
+index 64177e4..a8dd99e 100644
+--- a/inspectable/dashboard/DashboardInspectableItem.h
++++ b/inspectable/dashboard/DashboardInspectableItem.h
+@@ -10,7 +10,7 @@ public:
+ 
+ 	juce::WeakReference<Inspectable> inspectable;
+ 	juce::String inspectableGhostAddress;
+-	TargetParameter* target;
++	TargetParameter* target = nullptr;
+ 	bool settingInspectable;
+ 
+ 	virtual void clearItem() override;
+diff --git a/mcp/McpConnectionSettings.h b/mcp/McpConnectionSettings.h
+index ad105ff..322142e 100644
+--- a/mcp/McpConnectionSettings.h
++++ b/mcp/McpConnectionSettings.h
+@@ -13,7 +13,7 @@ public:
+     Permissions& permissions;
+     Server& server;
+     EnumParameter *clients, *profile;
+-    BoolParameter* advanced;
++    BoolParameter* advanced = nullptr;
+     StringParameter *clientName, *folders, *result, *activity;
+     Trigger *create, *save, *rotate, *revoke, *copyToken, *forgetToken, *copyCodex, *copyClaude, *test;
+     void refreshClients(const String& selected = {});
+diff --git a/parrot/Parrot.h b/parrot/Parrot.h
+index 1509c21..fd7239c 100644
+--- a/parrot/Parrot.h
++++ b/parrot/Parrot.h
+@@ -22,7 +22,7 @@ public:
+ 	ControllableContainer targetsCC;
+ 	ParrotRecordManager recordManager;
+ 
+-	EnumParameter* currentRecordEnum;
++	EnumParameter* currentRecordEnum = nullptr;
+ 	ParrotRecord* currentRecord;
+ 
+ 	juce::HashMap<juce::WeakReference<Controllable>, int> dataMapPlayIndex;
+@@ -38,8 +38,8 @@ public:
+ 	BoolParameter* trimToLastData;
+ 
+ 	enum Status { IDLE, RECORDING, PLAYING };
+-	EnumParameter* status;
+-	FloatParameter* playProgression;
++	EnumParameter* status = nullptr;
++	FloatParameter* playProgression = nullptr;
+ 	BoolParameter* loop;
+ 
+ 	double timeAtRecord;
+diff --git a/remotecontrol/OSCRemoteControl.h b/remotecontrol/OSCRemoteControl.h
+index b9331f2..bacb437 100644
+--- a/remotecontrol/OSCRemoteControl.h
++++ b/remotecontrol/OSCRemoteControl.h
+@@ -40,13 +40,13 @@ public:
+ 	OSCRemoteControl();
+ 	~OSCRemoteControl();
+ 
+-	IntParameter* localPort;
++	IntParameter* localPort = nullptr;
+ 	juce::OSCReceiver receiver;
+ 	bool receiverIsConnected;
+ 	BoolParameter* logIncoming;
+ 	BoolParameter* logOutgoing;
+ 	BoolParameter* sendFeedbackOnListen;
+-	BoolParameter* enableSendLogFeedback;
++	BoolParameter* enableSendLogFeedback = nullptr;
+ 
+ 	EnablingControllableContainer manualSendCC;
+ 	juce::OSCSender manualSender;
+diff --git a/script/Script.h b/script/Script.h
+index b669ee8..75fb33a 100644
+--- a/script/Script.h
++++ b/script/Script.h
+@@ -26,7 +26,7 @@ public:
+ 	bool forceDisabled; //for scripts that can not be disabled by users directly
+ 
+ 	juce::String* scriptTemplate;
+-	FileParameter* filePath;
++	FileParameter* filePath = nullptr;
+ 	BoolParameter* logParam;
+ 	Trigger* reload;
+ 	IntParameter* updateRate;
+diff --git a/settings/GlobalSettings.h b/settings/GlobalSettings.h
+index ea30ddf..506fb17 100644
+--- a/settings/GlobalSettings.h
++++ b/settings/GlobalSettings.h
+@@ -37,37 +37,37 @@ public:
+ 	ControllableContainer startupCC;
+ 
+ #if JUCE_WINDOWS
+-	BoolParameter * launchOnStartup;
++	BoolParameter * launchOnStartup = nullptr;
+ #endif
+ 	BoolParameter* launchMinimised;
+ 	BoolParameter* allowMultipleInstances;
+ 	BoolParameter * checkUpdatesOnStartup;
+-	EnumParameter* updateChannel;
++	EnumParameter* updateChannel = nullptr;
+ 	BoolParameter * updateHelpOnStartup;
+-	BoolParameter * openLastDocumentOnStartup;
+-	BoolParameter * openSpecificFileOnStartup;
+-	FileParameter * fileToOpenOnStartup;
++	BoolParameter * openLastDocumentOnStartup = nullptr;
++	BoolParameter * openSpecificFileOnStartup = nullptr;
++	FileParameter * fileToOpenOnStartup = nullptr;
+ 
+ 	ControllableContainer interfaceCC;
+ 	BoolParameter* closeToSystemTray;
+ 	BoolParameter* enableTooltips;
+-	EnumParameter* fontFamily;
++	EnumParameter* fontFamily = nullptr;
+ 	IntParameter* fontSize;
+-	BoolParameter* reloadFontRendererOnStartup;
+-	IntParameter* fontRendererReloadDelay;
+-	Trigger* resetFontCache;
+-	EnumParameter* helpLanguage;
+-	BoolParameter* useGLRenderer;
+-	IntParameter* uiRefreshRate;
++	BoolParameter* reloadFontRendererOnStartup = nullptr;
++	IntParameter* fontRendererReloadDelay = nullptr;
++	Trigger* resetFontCache = nullptr;
++	EnumParameter* helpLanguage = nullptr;
++	BoolParameter* useGLRenderer = nullptr;
++	IntParameter* uiRefreshRate = nullptr;
+ 	IntParameter* loggerRefreshRate;
+-	BoolParameter* alwaysOnTop;
++	BoolParameter* alwaysOnTop = nullptr;
+ 
+ 	ControllableContainer saveLoadCC;
+-	BoolParameter * enableAutoSave;
++	BoolParameter * enableAutoSave = nullptr;
+ 	BoolParameter* autoSaveCurrentFile;
+ 	BoolParameter* autoSaveOnChangeOnly;
+ 	BoolParameter* autoAskRestore;
+-	IntParameter * autoSaveCount;
++	IntParameter * autoSaveCount = nullptr;
+ 	IntParameter* autoSaveTime;
+ 	BoolParameter* logAutosave;
+ 
+@@ -76,7 +76,7 @@ public:
+ 	EnumParameter* actionOnCrash;
+ 	BoolParameter* autoSendCrashLog;
+ 	StringParameter* crashContactEmail;
+-	BoolParameter* saveLogsToFile;
++	BoolParameter* saveLogsToFile = nullptr;
+ 
+ 	ControllableContainer editingCC;
+ 	BoolParameter * askBeforeRemovingItems;
+@@ -88,7 +88,7 @@ public:
+ 	KeyMappingsContainer keyMappingsCC;
+ 	juce::var keyMappingsData; //ghosting to load after commands are set up
+ 
+-	Trigger * testCrash;
++	Trigger * testCrash = nullptr;
+ 
+ 	void onControllableFeedbackUpdate(ControllableContainer *, Controllable * c) override;
+ 	void loadJSONDataInternal(juce::var data) override;
+diff --git a/settings/ProjectSettings.h b/settings/ProjectSettings.h
+index 7f88413..6f175b5 100644
+--- a/settings/ProjectSettings.h
++++ b/settings/ProjectSettings.h
+@@ -23,8 +23,8 @@ public:
+ 
+ 	ControllableContainer dashboardCC;
+ 	TargetParameter* showDashboardOnStartup;
+-	BoolParameter* enableServer;
+-	IntParameter* serverPort;
++	BoolParameter* enableServer = nullptr;
++	IntParameter* serverPort = nullptr;
+ 	StringParameter* dashboardPassword;
+ 	BoolParameter* unlockOnce;
+ 	ControllableContainer dashboardDefaults;

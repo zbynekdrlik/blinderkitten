@@ -93,6 +93,14 @@ def test_envelope_min_max():
     assert env["16454/0"][2][:2] == [50, 80] and env["16455/1"][2][:2] == [0, 0]
 
 
+def test_arrived_late_is_one_move_only_a_flash_is_not():
+    dark, half, lit = bytes(512), bytes([0, 100] + [0] * 510), bytes([0, 216] + [0] * 510)
+    f = [(16455, 2, d) for d in (dark, dark, half, lit, lit)]
+    assert r.arrived_late(f) is True
+    assert r.arrived_late([(16455, 2, d) for d in (lit, dark, lit)]) is False  # a dark flash stays in the record
+    assert r.arrived_late([(16455, 2, lit)] * 3) is False
+
+
 def test_compare_allows_one_frame_step_on_a_fast_channel():
     # effect 31: peak 250 in one build, 255 in the other, the channel moves 40 per frame
     base = {"e": {"16454/0": [[0] * 512, [250] + [0] * 511, [40] + [0] * 511]}}
@@ -206,3 +214,32 @@ def test_phase_diff_wraps_around_the_cycle():
     assert abs(r.phase_diff(0.95, 0.02) - 0.07) < 1e-9
     assert abs(r.phase_diff(0.2, 0.7) - 0.5) < 1e-9
     assert r.phase_diff(0.4, 0.4) == 0
+
+
+def test_crash_files_are_only_the_new_ones(tmp_path):
+    import os
+    old, new, show = tmp_path / "crashlog.txt", tmp_path / "BlinderKitten.exe.1.dmp", tmp_path / "show.olga"
+    for f in (old, new, show):
+        f.write_text("x")
+    os.utime(old, (1000, 1000))
+    assert r.crash_files(2000, str(tmp_path), str(tmp_path / "missing")) == [str(new)]
+
+
+def test_step_times_counts_only_moves_of_many_channels():
+    left, right = bytes([30] * 50 + [0] * 462), bytes([0] * 50 + [30] * 462)
+    noise = bytes([31] + [30] * 49 + [0] * 462)
+    assert r.step_times([(0.0, left), (0.1, noise), (0.5, right), (0.6, right), (1.0, left)]) == [0.5, 1.0]
+
+
+def test_step_times_counts_a_step_split_over_two_frames_once():
+    """Measured on songs-snv: 144 channels, 79 in one frame and the other 65 in the next (#36)."""
+    a, b = bytes([0] * 40), bytes([90] * 40)
+    split = bytes([90] * 22 + [0] * 18)
+    assert r.step_times([(0.0, a), (0.5, split), (0.525, b), (1.0, a)]) == [0.5, 1.0]
+    # two real steps in neighbouring frames move the same channels
+    assert r.step_times([(0.0, a), (0.5, b), (0.525, a)]) == [0.5, 0.525]
+
+
+def test_step_times_keeps_steps_apart_that_share_no_channel():
+    a, b, c = bytes([0] * 40), bytes([90] * 20 + [0] * 20), bytes([90] * 40)
+    assert r.step_times([(0.0, a), (0.5, b), (1.0, c)]) == [0.5, 1.0]

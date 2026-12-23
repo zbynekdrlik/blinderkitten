@@ -1,15 +1,17 @@
 # Builds BlinderKitten 1.0.1b99 (the version on songs-snv) twice: unpatched (baseline) and with
 # our patches from bk-patch/: 0001 startup cuelist (#19), 0002 Stamp average colour (#20),
-# 0003 MCP server (#21), 0004 no blackout on a restart (#19), Stamp button + smoothing (#20), sACN host name + CID (#27), 0005 effects follow the tap-tempo beat (#31); both builds get the upstream crash fixes bk-patch/fix-* and organicui-fix-*. Then runs both with the real show on loopback and fails when the patched
+# 0003 MCP server (#21), 0004 no blackout on a restart (#19), Stamp button + smoothing (#20), sACN host name + CID (#27), 0005 effects follow the tap-tempo beat (#31), 0006 chaser cuelists too (#36); both builds get the upstream crash fixes bk-patch/fix-* and organicui-fix-*. Then runs both with the real show on loopback and fails when the patched
 # build's DMX output differs from the baseline's (tools/test/bk_regress.py).
 # Only BlinderKitten.exe is replaced on the machine: the DLLs of the official 1.0.1b99 install stay.
 name: BlinderKitten build
 
 on:
+  # dev is built by its pull request; a second run of the same commit only had to be cancelled
   push:
-    paths: ["bk-patch/**", ".github/workflows/bk-build.yml", "tools/test/bk_regress.py", "tools/bk_mcp.py", "tools/bk_live.py"]
+    branches: [main]
+    paths: ["bk-patch/**", ".github/workflows/bk-build.yml", "tools/test/bk_regress.py", "tools/test/unset_pointers.py", "tools/bk_mcp.py", "tools/bk_live.py"]
   pull_request:
-    paths: ["bk-patch/**", ".github/workflows/bk-build.yml", "tools/test/bk_regress.py", "tools/bk_mcp.py", "tools/bk_live.py"]
+    paths: ["bk-patch/**", ".github/workflows/bk-build.yml", "tools/test/bk_regress.py", "tools/test/unset_pointers.py", "tools/bk_mcp.py", "tools/bk_live.py"]
   workflow_dispatch:
     inputs:
       artifacts_run:
@@ -62,6 +64,8 @@ jobs:
       # without the upstream start crash either: fix-0001 DMXDevice started its send thread in
       # the base constructor and crashed with _purecall/abort 0xC0000409 at start, about one start
       # in four (dumps of run 48460370112, both builds).
+      # fix-0003: a message posted by a cuelist or cue ran after opening another show had deleted it,
+      # 0xc0000005 and a frozen output (stacks of run 51070200981, #39).
       - name: Apply crash fixes
         shell: bash
         run: |
@@ -92,6 +96,9 @@ jobs:
             git apply "$p"
           done
           git diff --stat
+          # an item reads members its constructor has not set yet and uses freed objects: random crash
+          # when a show is opened over another one (run 51163905613, #39)
+          python ../ours/tools/test/unset_pointers.py Source
           # patches for the juce_simpleweb submodule (MCP needs Response::closeConnection)
           for p in ../ours/bk-patch/simpleweb-*.patch; do
             echo "applying $p to Modules/juce_simpleweb"
@@ -105,6 +112,7 @@ jobs:
             git -C Modules/juce_organicui apply --check "../../$p"
             git -C Modules/juce_organicui apply "../../$p"
           done
+          python ../ours/tools/test/unset_pointers.py Modules/juce_organicui
 
       - uses: microsoft/setup-msbuild@v2
 
@@ -145,7 +153,7 @@ jobs:
     needs: build
     if: ${{ !cancelled() && (needs.build.result == 'success' || (github.event_name == 'workflow_dispatch' && inputs.artifacts_run != '')) }}
     runs-on: windows-2022
-    timeout-minutes: 60
+    timeout-minutes: 90  # 30 min DMX comparison, 15 min of repeated opens (#39), the rest about 15 min
     permissions:
       contents: read
       actions: read
@@ -157,6 +165,13 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.13"
+
+      - name: The checks themselves work
+        shell: bash
+        run: |
+          set -euo pipefail
+          python -m pip install --quiet pytest
+          python -m pytest -q tools/test/test_unset_pointers.py tools/test/test_bk_regress.py
 
       - uses: actions/download-artifact@v4
         with:
@@ -302,6 +317,15 @@ jobs:
           python tools/test/bk_regress.py settings "$APPDATA/BlinderKitten/BlinderKitten.settings" --mcp
           python tools/test/bk_regress.py reload run/patched/BlinderKitten.exe run/show_restart.olga
 
+      - name: The show opened over itself again and again, the output comes back every time (#39)
+        if: ${{ !cancelled() && steps.shows.outcome == 'success' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          python tools/test/bk_regress.py settings "$APPDATA/BlinderKitten/BlinderKitten.settings" --mcp
+          python tools/test/bk_regress.py reload-stress run/patched/BlinderKitten.exe run/show_restart.olga 6 20 0
+          python tools/test/bk_regress.py reload-stress run/patched/BlinderKitten.exe run/show_restart.olga 6 10 3
+
       - name: Effects tapped together run in phase (#31)
         if: ${{ !cancelled() && steps.shows.outcome == 'success' }}
         shell: bash
@@ -317,6 +341,15 @@ jobs:
           set -euo pipefail
           python tools/test/bk_regress.py settings "$APPDATA/BlinderKitten/BlinderKitten.settings" --mcp
           python tools/test/bk_regress.py glide run/patched/BlinderKitten.exe run/show.olga
+
+      - name: A tapped chaser cuelist (TIK-TAK) steps on the beat and stays on it (#36)
+        if: ${{ !cancelled() && steps.shows.outcome == 'success' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          python tools/test/bk_regress.py settings "$APPDATA/BlinderKitten/BlinderKitten.settings" --mcp
+          python tools/test/bk_regress.py chase run/patched/BlinderKitten.exe run/show.olga 1
+          python tools/test/bk_regress.py chase run/patched/BlinderKitten.exe run/show.olga 11.5
 
       - name: Virtual MIDI driver (loopMIDI)
         if: ${{ !cancelled() && steps.shows.outcome == 'success' }}

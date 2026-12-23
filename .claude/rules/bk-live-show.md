@@ -91,6 +91,8 @@ Cue 1 "DEFAULT svetlo modra" starts with BK.
   renumbering effects change the ranges too (2026-12-12 it kept 201-241 and tapped nothing, #36).
 - **Tap tempo** (#36): taps set one shared beat grid; running effects glide onto it, they do not restart. An
   effect whose speed is changed by hand or by a fader afterwards runs free until the next tap.
+  Chaser cuelists (TIK-TAK 78, pingpong 73, Sneh 77, Random Strobe 72) are no effects but follow the same grid; a
+  tempo change is checked on both. Pingpong has 23 cues: 11.5 steps per tap = one pass in 2 beats (owner).
 - **Effects select groups** (owner 2026-12-11), not single fixtures, wherever possible; the groups are in
   the room's order. PARs were re-hung 2026-12-13 (owner confirmed each with the MAP effect): 10 PARKY hlinik
   (the gate) = PAR 7-10, 17 PARKY hore = PAR 5-6, 18 PARKY dole = PAR 11-12, all left to right.
@@ -146,4 +148,7 @@ Cue 1 "DEFAULT svetlo modra" starts with BK.
   LED BAR background in the same pixels; one master per bar would dim the background too.
 - **Test without lights:** `claude_work\loop_start.ps1` opens a loopback copy of v5 in the BK of `bknew\`, `loop_test.py`
   checks Pastor and the tempo, `loop_stop.ps1` closes it and restores the settings (recent files).
-- A second launch of BlinderKitten.exe does not start a second BK: the running one reloads the show.
+  Drain the UDP sockets before measuring (old frames queue up); BK can send one step split over two frames.
+- A second launch of BlinderKitten.exe does not start a second BK: the running one reloads the show. That
+  crashed BK and held the lights (#39: late messages, item members not set yet); fixed in the exe from 2026-12-23.
+- **Old shows** with effect IDs 201-211 are in `Documents\BlinderKitten\stare` (owner 2026-12-22, #37). Open v5.
