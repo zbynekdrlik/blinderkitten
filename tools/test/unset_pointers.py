@@ -11,8 +11,9 @@ import pathlib
 import re
 import sys
 
-NAME = r"\*\s*\w+(?:\s*=\s*[^,;()]+)?"
-MEMBER = re.compile(rf"^([ \t]*[\w:<>,]+\s*)({NAME}(?:\s*,\s*{NAME})*)(?=\s*;)", re.MULTILINE)
+NAME = r"\*\s*\w+(?:\s*=(?:\([^()]*\)|[^,;()])+)?"
+COMMA = r"\s*,(?:[ \t]*//[^\n]*)?\s*"
+MEMBER = re.compile(rf"^([ \t]*(?:const\s+)?[\w:<>,]+\s*)({NAME}(?:{COMMA}{NAME})*)(?=\s*;)", re.MULTILINE)
 UNSET = re.compile(r"(\*\s*(\w+))(?=\s*(?:,|$))")
 CALLBACK = re.compile(r"\bvoid\s+(?:\w+::)*(?:on[A-Z]|parameterValueChanged)\w*\([^)]*\)[^{;]*\{")
 
