@@ -61,6 +61,23 @@ index eb5b69a..1a8861c 100644
  
  	ControllableContainer colorPickerContainer;
  	TargetParameter* CPRedChannel;
+diff --git a/Source/BKMcp.h b/Source/BKMcp.h
+index fb1ab76..f4f5ee8 100644
+--- a/Source/BKMcp.h
++++ b/Source/BKMcp.h
+@@ -63,9 +63,9 @@ public:
+     organic::mcp::OrganicProvider organic;
+     std::unique_ptr<organic::mcp::Server> server;
+     std::unique_ptr<organic::mcp::ConnectionSettings> connectionSettings;
+-    BoolParameter* enabled;
+-    IntParameter* port;
+-    StringParameter* status;
++    BoolParameter* enabled = nullptr;
++    IntParameter* port = nullptr;
++    StringParameter* status = nullptr;
+ 
+     void onContainerParameterChanged(Parameter* p) override
+     {
 diff --git a/Source/Common/DMX/device/DMXArtNetDevice.h b/Source/Common/DMX/device/DMXArtNetDevice.h
 index e0e981c..573814e 100644
 --- a/Source/Common/DMX/device/DMXArtNetDevice.h

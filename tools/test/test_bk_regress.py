@@ -246,7 +246,7 @@ def test_step_times_keeps_steps_apart_that_share_no_channel():
 
 
 def test_step_count_limits():
-    assert bk_regress.step_count_ok(49, 50, True) and bk_regress.step_count_ok(51, 50, True)
-    assert not bk_regress.step_count_ok(48, 50, True) and not bk_regress.step_count_ok(52, 50, True)
-    assert bk_regress.step_count_ok(560, 575, False) and bk_regress.step_count_ok(580, 575, False)
-    assert not bk_regress.step_count_ok(550, 575, False) and not bk_regress.step_count_ok(585, 575, False)
+    assert r.step_count_ok(49, 50, True) and r.step_count_ok(51, 50, True)
+    assert not r.step_count_ok(48, 50, True) and not r.step_count_ok(52, 50, True)
+    assert r.step_count_ok(560, 575, False) and r.step_count_ok(580, 575, False)
+    assert not r.step_count_ok(550, 575, False) and not r.step_count_ok(585, 575, False)
