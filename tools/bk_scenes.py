@@ -23,6 +23,7 @@ import logging.handlers
 import math
 import os
 import re
+import socket
 import sys
 import threading
 import time
@@ -31,8 +32,9 @@ from http.server import BaseHTTPRequestHandler
 import bk_mcp
 from bk_lights import RGB_OF, Server
 
-VERSION = "1.0.0"
+VERSION = "1.0.1"
 PORT = 42011
+BK_PORT = 42002   # BK's MCP server, the default of bk_mcp.Client
 SCENES = 11       # cuelist Farby
 LOCK = 13         # cuelist "Farby iba rucne", no lights of its own
 LOCK_TEXT = "wall-songs-lock"  # "Cue text" of its cue; only that cue is ever started by us
@@ -40,6 +42,7 @@ BASE, EFFECT = 21, 10   # groups ALL and PARKY hlinik (.claude/rules/bk-live-sho
 MAX_FADE_S = 10.0
 START_WITHIN_S = 0.5   # a start that cannot begin by then is refused, by us or by BK itself
 BK_TIMEOUT_S = 2.0
+REACH_S = 0.3           # on this computer BK takes a connection at once; Windows needs 2 s to refuse one
 WATCH_S = 2.0
 SCENE_ID = re.compile(r"scene-\d+")
 MAX_BODY = 4096
@@ -49,6 +52,10 @@ log = logging.getLogger("bk_scenes")
 
 class NotReady(Exception):
     """BK does not answer (it is closed, starts, or is an old version)"""
+
+
+class TooLate(NotReady):
+    """BK answers, but this caller cannot be served in time"""
 
 
 class BadRequest(Exception):
@@ -96,8 +103,8 @@ class Bk:
     """BK's MCP server. It allows 128 sessions and keeps them for an hour, so a new one is opened only when
     BK does not know ours (it was restarted) or does not answer, not after every refused call."""
 
-    def __init__(self, connect=None):
-        self.connect = connect or self._connect
+    def __init__(self, connect=None, reach=None):
+        self.connect, self.reach = connect or self._connect, reach or self._reach
         self.client = None
 
     @staticmethod
@@ -105,8 +112,13 @@ class Bk:
         with open(bk_mcp.default_token_file(), encoding="utf-8") as f:
             return bk_mcp.Client(f.read().strip(), timeout=BK_TIMEOUT_S).connect()
 
+    @staticmethod
+    def _reach():
+        socket.create_connection(("127.0.0.1", BK_PORT), REACH_S).close()
+
     def call(self, tool, **arguments):
         try:
+            self.reach()
             if self.client is not None:
                 try:
                     return self.client.call(tool, arguments)
@@ -167,14 +179,21 @@ class Scenes:
     @contextlib.contextmanager
     def _bk(self, arrived, reading):
         """Our turn with BK. Nobody queues: with BK closed the callers would pile up behind each other."""
-        if reading and self.failed and arrived - self.failed[0] < 1.0:
-            raise NotReady(self.failed[1])
+        failed = self.failed
+        if reading and failed and arrived - failed[0] < 1.0:
+            raise NotReady(failed[1])
         if not self.lock.acquire(timeout=START_WITHIN_S):
-            raise NotReady("busy")
+            raise TooLate("busy")
         try:
             yield
+            if self.failed:
+                log.info("BK answers again")
             self.failed = None
+        except TooLate:
+            raise
         except NotReady as e:
+            if not self.failed or self.failed[1] != str(e):
+                log.warning("BK is not ready: %s", e)
             self.failed = self.clock(), str(e)
             raise
         finally:
@@ -209,6 +228,7 @@ class Scenes:
 
     def list(self):
         with self._bk(self.clock(), reading=True):
+            self._locked()  # refuses a show that is not ours
             cues = self.bk.call("bk_cues", cuelist=SCENES, content=True)["cues"]
             return {"scenes": [{"id": i, "name": c["name"], "base": colour(c["data"], BASE),
                                 "effect": colour(c["data"], EFFECT)} for i, c in self._by_id(cues).items()]}
@@ -248,7 +268,7 @@ class Scenes:
                 return self._refuse(scene, "unknown scene")
             left = START_WITHIN_S - (self.clock() - arrived)
             if left <= 0:
-                raise NotReady("too late for this start")
+                raise TooLate("too late for this start")
             done = self.bk.call("bk_go_cue", cuelist=SCENES, cue=cue["id"], fade=fade, within=left)
             self.memory.set(ours=[done["run"], done["goAt"]])
         log.info("%s %s started, %g s", scene, cue["name"], fade)
@@ -287,8 +307,7 @@ def handler(scenes, port):
                 return self._answer(404, {"error": "nothing here"})
             try:
                 self._answer(200, what())
-            except NotReady as e:
-                log.warning("BK: %s", e)
+            except NotReady:
                 self._answer(503, {"error": "blinderkitten not ready"})
 
         def do_POST(self):
@@ -307,7 +326,7 @@ def handler(scenes, port):
             except (BadRequest, ValueError) as e:
                 self._answer(400, {"error": str(e)})
             except NotReady as e:
-                log.warning("BK: %s", e)
+                log.info("a start was not taken: %s", e)
                 self._answer(200, {"taken": False, "reason": "blinderkitten not ready"})
 
         def log_message(self, fmt, *args):
