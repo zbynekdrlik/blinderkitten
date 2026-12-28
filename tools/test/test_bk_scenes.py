@@ -35,13 +35,14 @@ class FakeBk:
         self.running, self.go_at, self.locked, self.started = 1.0, 100.0, False, []
         self.up, self.session, self.sessions, self.run = True, 0, 0, 7
         self.slow = 0       # seconds a reading takes
-        self.has_lock = True
+        self.has_lock, self.lock_text = True, b.LOCK_TEXT
+        self.key = 0
 
     def connect(self):
         if not self.up:
             raise ConnectionRefusedError("refused")
         self.sessions += 1
-        return Session(self, self.session)
+        return Session(self, self.session, self.key)
 
     def restart(self):
         """a new process: old sessions, running cuelists and the lock are gone"""
@@ -52,15 +53,15 @@ class FakeBk:
 
 
 class Session:
-    def __init__(self, bk, number):
-        self.bk, self.number = bk, number
+    def __init__(self, bk, number, key):
+        self.bk, self.number, self.key = bk, number, key
 
     def call(self, tool, a):
         if not self.bk.up:
             raise ConnectionRefusedError("refused")
-        if self.number != self.bk.session:
-            error = bk_mcp.McpError("HTTP 404: unknown session")
-            error.status = 404
+        if self.key != self.bk.key or self.number != self.bk.session:
+            error = bk_mcp.McpError("refused")
+            error.status = 401 if self.key != self.bk.key else 404
             raise error
         time.sleep(self.bk.slow)
         if a["cuelist"] == b.LOCK and not self.bk.has_lock:
@@ -70,7 +71,7 @@ class Session:
                 assert a["cue"] == 1.0
                 self.bk.locked = True
             return {"on": self.bk.locked, "cue": None, "goAt": 0, "goAgo": 0, "run": self.bk.run,
-                    "cues": [{"id": 1.0, "name": "zamok", "text": ""}]}
+                    "cues": [{"id": 1.0, "name": "zamok", "text": self.bk.lock_text}]}
         if tool == "bk_go_cue":
             assert 0 < a["within"] <= b.START_WITHIN_S
             self.bk.go(a["cue"])
@@ -243,6 +244,36 @@ def test_a_restarted_service_remembers(serve, bk, tmp_path):
     assert second("/api/scene")[1]["by"] == "wall-songs"
     bk.restart()
     assert serve(b.Memory(path))("/api/scene")[1]["enabled"] is False
+
+
+def test_a_replaced_key_is_read_again(ask, bk):
+    ask("/api/scene")
+    bk.key = 1
+    assert ask("/api/scene", ORDER)[1] == {"taken": True}
+
+
+def test_the_lock_of_another_show_is_never_started(ask, bk):
+    bk.locked = True
+    ask.scenes.watch()
+    bk.restart()
+    bk.lock_text = "Predohra"  # cuelist 13 of that show is something else
+    assert ask("/api/scene", ORDER)[1] == NOT_READY
+    assert not bk.locked and bk.started == []
+
+
+def test_a_memory_that_cannot_be_written_costs_no_start_and_is_written_later(serve, bk, tmp_path, monkeypatch):
+    path = tmp_path / "state.json"
+    ask = serve(b.Memory(str(path)))
+
+    def held(*_):
+        raise PermissionError("held by a virus scanner")
+    with monkeypatch.context() as m:
+        m.setattr(b.os, "replace", held)
+        assert ask("/api/scene", ORDER)[1] == {"taken": True}
+        assert ask("/api/scene")[1]["by"] == "wall-songs"
+    assert not path.exists()
+    ask.scenes.watch()
+    assert json.loads(path.read_text())["ours"] == [bk.run, bk.go_at]
 
 
 def test_a_broken_memory_does_not_stop_the_service(tmp_path):

@@ -35,6 +35,7 @@ VERSION = "1.0.0"
 PORT = 42011
 SCENES = 11       # cuelist Farby
 LOCK = 13         # cuelist "Farby iba rucne", no lights of its own
+LOCK_TEXT = "wall-songs-lock"  # "Cue text" of its cue; only that cue is ever started by us
 BASE, EFFECT = 21, 10   # groups ALL and PARKY hlinik (.claude/rules/bk-live-show.md, order of a scene)
 MAX_FADE_S = 10.0
 START_WITHIN_S = 0.5   # a start that cannot begin by then is refused, by us or by BK itself
@@ -110,7 +111,7 @@ class Bk:
                 try:
                     return self.client.call(tool, arguments)
                 except bk_mcp.McpError as e:
-                    if e.status != 404:
+                    if e.status not in (401, 404):  # 401: the key was replaced, read it again
                         raise
                     self.client = None
             self.client = self.connect()
@@ -126,7 +127,8 @@ class Memory:
     """What has to outlive BK and this service: the operators' lock and which start was ours."""
 
     def __init__(self, path=None):
-        self.path, self.data = path, {"run": None, "locked": False, "ours": None}
+        self.path, self.unsaved = path, False
+        self.data = {"run": None, "locked": False, "ours": None}
         try:
             if path:
                 with open(path, encoding="utf-8") as f:
@@ -137,13 +139,20 @@ class Memory:
             log.warning("%s cannot be read, starting without it: %s", path, e)
 
     def set(self, **changes):
-        if changes.items() <= self.data.items():
+        if changes.items() <= self.data.items() and not self.unsaved:
             return
         self.data.update(changes)
-        if self.path:
+        if not self.path:
+            return
+        try:
             with open(self.path + ".new", "w", encoding="utf-8") as f:
                 json.dump(self.data, f)
             os.replace(self.path + ".new", self.path)
+            self.unsaved = False
+        except OSError as e:  # a virus scanner holds the file, a full disk; the next call writes it again
+            if not self.unsaved:
+                log.warning("%s not written, trying again: %s", self.path, e)
+            self.unsaved = True
 
 
 class Scenes:
@@ -176,9 +185,10 @@ class Scenes:
         now = self.bk.call("bk_cues", cuelist=LOCK)
         locked, again = now["on"], now["run"] != self.memory.data["run"]
         if again and self.memory.data["locked"] and not locked:
-            if not now["cues"]:
-                raise NotReady(f"cuelist {LOCK} has no cue to lock with")
-            self.bk.call("bk_go_cue", cuelist=LOCK, cue=now["cues"][0]["id"], fade=0)
+            cue = next((c for c in now["cues"] if (c.get("text") or "").strip() == LOCK_TEXT), None)
+            if cue is None:
+                raise NotReady(f"cuelist {LOCK} of this show is not the lock")
+            self.bk.call("bk_go_cue", cuelist=LOCK, cue=cue["id"], fade=0)
             locked = True
             log.info("BK started again, the operators' lock is back on")
         if locked != self.memory.data["locked"]:
