@@ -1,0 +1,111 @@
+diff --git a/Source/BKEngine.cpp b/Source/BKEngine.cpp
+index f491c10..b113082 100644
+--- a/Source/BKEngine.cpp
++++ b/Source/BKEngine.cpp
+@@ -24,7 +24,6 @@
+ // #include "Common/CommonIncludes.h"
+ 
+ #include "Brain.h"
+-#include "BKMcp.h"
+ #include "UserInputManager.h"
+ #include "./Definitions/Interface/InterfaceManager.h"
+ #include "./Definitions/Interface/InterfaceIncludes.h"
+@@ -58,6 +57,7 @@
+ #include "./Common/DMX/DMXManager.h"
+ #include "./Common/DMX/device/DMXDevice.h"
+ #include "./Common/Serial/SerialDevice.h"
++#include "BKMcp.h"
+ #include "./Common/Serial/SerialManager.h"
+ 
+ #include "./Common/Action/Action.h"
+diff --git a/Source/BKMcp.h b/Source/BKMcp.h
+index f4f5ee8..9c2f9ce 100644
+--- a/Source/BKMcp.h
++++ b/Source/BKMcp.h
+@@ -5,7 +5,8 @@
+     OrganicUI's MCP server for BlinderKitten (newlevel patch 0003), modeled on Chataigne's
+     ChataigneMcp: authenticated loopback HTTP (default http://127.0.0.1:42002/mcp) exposing
+     the whole project tree: browse, inspect, create, remove, duplicate, set values, batch, undo,
+-    plus bk_configure (load JSON into an object) and bk_save.
++    plus bk_configure (load JSON into an object), bk_save, bk_cues (what a cuelist holds and runs) and
++    bk_go_cue (start one cue with a given fade, newlevel patch 0009).
+ 
+     The first time it is enabled it creates a Full Access client "claude" and writes its bearer
+     to %APPDATA%/BlinderKitten/MCP/claude.token (the only copy; delete the file and revoke the
+@@ -80,6 +81,7 @@ public:
+ 
+     void startLoadFile() override
+     {
++        run = newRun();
+         if (server) server->invalidateDocument();
+         if (juce::MessageManager::getInstance()->isThisTheMessageThread()) organic.invalidateDocument(); else triggerAsyncUpdate();
+     }
+@@ -107,6 +109,26 @@ private:
+         catch (const organic::mcp::Error& error) { LOGERROR("MCP: could not create the claude client: " << error.what()); }
+     }
+ 
++    static Cuelist* cuelistById(const var& id)
++    {
++        auto* cuelist = Brain::getInstance()->getCuelistById((int)id);
++        if (cuelist == nullptr) throw organic::mcp::Error(-32602, "No cuelist " + id.toString());
++        return cuelist;
++    }
++
++    std::atomic<int> run { newRun() }; // another number after every start of BK and every loading of a show
++
++    static int newRun() { return juce::Random::getSystemRandom().nextInt({1, INT32_MAX}); }
++
++    var cuelistState(Cuelist* cuelist)
++    {
++        const juce::ScopedLock lock(cuelist->CScuesAB);
++        const bool running = cuelist->cueA != nullptr && !cuelist->wannaOff;
++        return organic::mcp::object({{"on", cuelist->isCuelistOn->boolValue()}, {"goAt", cuelist->lastGoTS},
++            {"goAgo", (Time::getMillisecondCounterHiRes() - cuelist->lastGoTS) / 1000.0},
++            {"run", (juce::int64)run.load()}, {"cue", running ? var(cuelist->cueA->id->floatValue()) : var()}});
++    }
++
+     void registerOperations()
+     {
+         using namespace organic::mcp;
+@@ -150,6 +172,41 @@ private:
+                 if (!juce::File::isAbsolutePath(args["path"].toString())) throw Error(-32602, "Use an absolute file path");
+                 c.requireFile(juce::File(args["path"].toString()));
+             });
++        const var number = object({{"type", "number"}, {"minimum", 0}, {"maximum", 1000000}});
++        add("bk_cues", "What a cuelist holds and runs: on, the ID of the running cue (null when none), goAt, a number that changes with every GO, whoever pressed it, goAgo, the seconds since then, and run, a number that changes when BK starts or loads a show. With content, each cue also carries its saved data as in the .olga file.",
++            schema(object({{"cuelist", integerSchema(1, INT32_MAX)}, {"content", object({{"type", "boolean"}})}}), organic::mcp::array({"cuelist"})), inspect,
++            [this](const var& args, Context&)
++            {
++                auto* cuelist = cuelistById(args["cuelist"]);
++                auto result = cuelistState(cuelist);
++                juce::Array<var> cues;
++                for (auto* cue : cuelist->cues.items)
++                {
++                    auto item = object({{"id", cue->id->floatValue()}, {"name", cue->niceName}, {"text", cue->cueText->stringValue()}});
++                    if ((bool)args["content"]) item.getDynamicObject()->setProperty("data", cue->getJSONData());
++                    cues.add(item);
++                }
++                result.getDynamicObject()->setProperty("cues", cues);
++                return result;
++            });
++        add("bk_go_cue", "Start one cue of a cuelist now, as its GO does, from the light that is on to the new one in the given number of seconds instead of the fade saved in the cue. The cue itself is not changed. With within, a call that BK gets to later than that many seconds after it came is refused, not done late.",
++            schema(object({{"cuelist", integerSchema(1, INT32_MAX)}, {"cue", number}, {"fade", object({{"type", "number"}, {"minimum", 0}, {"maximum", 3600}})},
++                {"within", object({{"type", "number"}, {"minimum", 0}, {"maximum", 30}})}}), organic::mcp::array({"cuelist", "cue", "fade"})), control,
++            [this](const var& args, Context& context)
++            {
++                // the server gives every call 30 s from the moment it came
++                const double age = 30.0 - (context.deadline - Time::getMillisecondCounterHiRes()) / 1000.0;
++                if (args.hasProperty("within") && age > (double)args["within"]) throw Error(-32000, "Too late: the call waited " + String(age, 2) + " s");
++                auto* cuelist = cuelistById(args["cuelist"]);
++                for (auto* cue : cuelist->cues.items)
++                {
++                    if (std::abs(cue->id->floatValue() - (float)args["cue"]) > 0.0005f) continue;
++                    cuelist->userGo(cue, 0.0f, (float)args["fade"] * 1000.0f);
++                    LOG("MCP bk_go_cue " << cuelist->niceName << " / " << cue->niceName << ", " << args["fade"].toString() << " s");
++                    return cuelistState(cuelist);
++                }
++                throw Error(-32602, "No cue " + args["cue"].toString() + " in " + cuelist->niceName);
++            });
+     }
+ };
+ 

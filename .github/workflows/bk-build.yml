@@ -1,6 +1,6 @@
 # Builds BlinderKitten 1.0.1b99 (the version on songs-snv) twice: unpatched (baseline) and with
 # our patches from bk-patch/: 0001 startup cuelist (#19), 0002 Stamp average colour (#20),
-# 0003 MCP server (#21), 0004 no blackout on a restart (#19), Stamp button + smoothing (#20), sACN host name + CID (#27), 0005 effects follow the tap-tempo beat (#31), 0006 chaser cuelists too (#36), 0008 colour temperature in kelvin (#46); both builds get the upstream crash fixes bk-patch/fix-* and organicui-fix-*. Then runs both with the real show on loopback and fails when the patched
+# 0003 MCP server (#21), 0004 no blackout on a restart (#19), Stamp button + smoothing (#20), sACN host name + CID (#27), 0005 effects follow the tap-tempo beat (#31), 0006 chaser cuelists too (#36), 0008 colour temperature in kelvin (#46), 0009 start a cue with a given fade over MCP (#49); both builds get the upstream crash fixes bk-patch/fix-* and organicui-fix-*. Then runs both with the real show on loopback and fails when the patched
 # build's DMX output differs from the baseline's (tools/test/bk_regress.py).
 # Only BlinderKitten.exe is replaced on the machine: the DLLs of the official 1.0.1b99 install stay.
 name: BlinderKitten build
@@ -9,9 +9,9 @@ on:
   # dev is built by its pull request; a second run of the same commit only had to be cancelled
   push:
     branches: [main]
-    paths: ["bk-patch/**", ".github/workflows/bk-build.yml", "tools/test/*bk_regress.py", "tools/test/*unset_pointers.py", "tools/bk_mcp.py", "tools/bk_live.py"]
+    paths: ["bk-patch/**", ".github/workflows/bk-build.yml", "tools/test/*bk_regress.py", "tools/test/*unset_pointers.py", "tools/bk_mcp.py", "tools/bk_live.py", "tools/bk_scenes.py", "tools/bk_lights.py"]
   pull_request:
-    paths: ["bk-patch/**", ".github/workflows/bk-build.yml", "tools/test/*bk_regress.py", "tools/test/*unset_pointers.py", "tools/bk_mcp.py", "tools/bk_live.py"]
+    paths: ["bk-patch/**", ".github/workflows/bk-build.yml", "tools/test/*bk_regress.py", "tools/test/*unset_pointers.py", "tools/bk_mcp.py", "tools/bk_live.py", "tools/bk_scenes.py", "tools/bk_lights.py"]
   workflow_dispatch:
     inputs:
       artifacts_run:

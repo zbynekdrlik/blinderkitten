@@ -250,3 +250,12 @@ def test_step_count_limits():
     assert not r.step_count_ok(48, 50, True) and not r.step_count_ok(52, 50, True)
     assert r.step_count_ok(560, 575, False) and r.step_count_ok(580, 575, False)
     assert not r.step_count_ok(550, 575, False) and not r.step_count_ok(585, 575, False)
+
+
+def test_crossfade_goes_straight_or_strays():
+    a, b = {1: bytes([200, 0, 100])}, {1: bytes([0, 200, 100])}
+    way = [(0.0, dict(a)), (0.1, {1: bytes([100, 100, 100])}), (0.2, {}), (0.3, dict(b)), (0.4, dict(b))]
+    assert r.crossfade(a, way, b) == (0.1, 0.1, [])
+    way[1] = (0.1, {1: bytes([100, 100, 40])})  # the third light dips although both scenes hold it
+    assert r.crossfade(a, way, b) == (0.1, 0.1, [(1, 3)])
+    assert r.crossfade(a, [(0.0, dict(a))], a) == (None, None, [])

@@ -25,7 +25,7 @@ def default_token_file():
 
 
 class McpError(Exception):
-    pass
+    status = None  # of a refused HTTP request; 404 = BK does not know this session (any more)
 
 
 class Client:
@@ -51,7 +51,9 @@ class Client:
                 session = r.headers.get("Mcp-Session-Id")
                 body = r.read().decode("utf-8")
         except urllib.error.HTTPError as e:
-            raise McpError(f"HTTP {e.code}: {e.read().decode('utf-8', 'replace')[:500]}") from e
+            error = McpError(f"HTTP {e.code}: {e.read().decode('utf-8', 'replace')[:500]}")
+            error.status = e.code
+            raise error from e
         if session:
             self.session = session
         return json.loads(body) if body.strip() else None
