@@ -75,6 +75,7 @@ GET http://<songs-snv>:42010/api/lights
 ```
 
 One entry per zone: `pastor`, `worship`, `backlight`, `background_bars`, `background_pars`, `beams`, `haze`.
+Poprad (`install_bk_lights.ps1 -Venue poprad` on win-resolume-pp, #48) has no `backlight`, but `spots` and `wash`.
 
 | Field | Meaning |
 |---|---|

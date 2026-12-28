@@ -91,6 +91,37 @@ def test_zones_follow_the_groups_and_leave_out_unpatched_lights():
     assert set(zones) == set(b.ZONES)
 
 
+def poprad_show():
+    d = show()
+    d["group"]["items"] = [group(19, "Pastor", 54, 54), group(18, "Kapela", 55, 55), group(1, "Spot", 1, 9),
+                           group(2, "LED BAR", 80, 86), group(3, "PAR SPOT A", 64, 66), group(5, "wash+flood", 70, 71),
+                           group(6, "Beam SNV", 21, 24), group(7, "Inno Beam LED 14ch (ADJ)", 31, 34),
+                           group(4, "Hazer", 10, 10)]
+    return d
+
+
+def test_poprad_has_its_own_zones(tmp_path):
+    path = tmp_path / "Poprad.olga"
+    path.write_text(json.dumps(poprad_show()), encoding="utf-8")
+    zones, default = b.VENUES["poprad"]
+    assert default.endswith("Poprad.olga")
+    s = b.Lights(None, "x")
+    b.ShowFile(str(path), titles=lambda: [], zones=zones).poll(s)
+    now = play(s, 1000, 1, frame(a50=255, a10=128))
+    got = s.snapshot(now)
+    assert got["problem"] is None and set(got["zones"]) == set(b.ZONES_POPRAD)
+    assert list(got["zones"]["pastor"]["lights"]) == ["PLL-panel 1"]
+    assert (got["zones"]["pastor"]["strength"], got["zones"]["worship"]["strength"]) == (1.0, 0.0)
+    assert got["zones"]["spots"]["strength"] == pytest.approx(0.125, abs=0.001)  # one of four at half
+
+
+def test_a_show_of_the_other_city_is_a_problem_not_a_wrong_zone():
+    with pytest.raises(ValueError):
+        b.load_zones(poprad_show())
+    with pytest.raises(ValueError):
+        b.load_zones(show(), b.ZONES_POPRAD)
+
+
 @pytest.mark.parametrize("change", [lambda d: d["group"]["items"].pop(0), lambda d: d["fixture"]["items"].pop(1)])
 def test_a_show_without_a_group_or_a_light_is_refused(change):
     d = show()

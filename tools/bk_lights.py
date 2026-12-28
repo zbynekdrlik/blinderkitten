@@ -28,7 +28,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import bk_live
 import bk_viz
 
-VERSION = "1.0.0"
+VERSION = "1.1.0"
 PORT = 42010
 STALE_S = 2.0     # BK repeats every universe about 39 times a second, also when nothing moves
 WINDOW_S = 2.0    # how far back "flashing" and "strength_avg" look
@@ -47,6 +47,19 @@ ZONES = {
     "beams": {"label": "Beamy", "groups": ("Beam SNV",)},
     "haze": {"label": "Dym", "groups": ("Hazer",)},
 }
+ZONES_POPRAD = {
+    "pastor": {"label": "Pastor", "groups": ("Pastor",)},               # as cuelist 3 PASTOR
+    "worship": {"label": "Kapela", "groups": ("Kapela",)},              # as cuelist 2 KAPELA
+    "spots": {"label": "Spoty", "groups": ("Spot",)},                   # cuelist 11 SPOTY; the show does not say whom they light
+    "background_bars": {"label": "LED bary", "groups": ("LED BAR",)},
+    "background_pars": {"label": "Parky v pozadi", "groups": ("PAR SPOT A",)},
+    "wash": {"label": "Wash", "groups": ("wash+flood",)},
+    "beams": {"label": "Beamy", "groups": ("Beam SNV", "Inno Beam LED 14ch (ADJ)")},
+    "haze": {"label": "Dym", "groups": ("Hazer",)},
+}
+# --venue: the zones of its show, and the show used until BlinderKitten has one open
+VENUES = {"snv": (ZONES, bk_live.SHOW),
+          "poprad": (ZONES_POPRAD, r"C:\Users\newlevel\Documents\BlinderKitten\Poprad.olga")}
 # what the white, amber and UV LEDs add to red, green and blue (as unreal/viz_look.py)
 RGB_OF = {"red": (1, 0, 0), "green": (0, 1, 0), "blue": (0, 0, 1),
           "white": (1, 1, 1), "amber": (1, 0.5, 0), "uv": (0.3, 0, 0.6)}
@@ -341,8 +354,8 @@ def read_show(path):
 class ShowFile:
     """Follows the show BK has open: another file or a new save changes the patch."""
 
-    def __init__(self, default, titles=bk_live.window_titles):
-        self.default, self.titles = default, titles
+    def __init__(self, default, titles=bk_live.window_titles, zones=None):
+        self.default, self.titles, self.zones = default, titles, zones
         self.loaded = self.changed = self.failed = None
 
     def path(self):
@@ -367,7 +380,7 @@ class ShowFile:
             return
         name = os.path.basename(path)
         try:
-            zones = load_zones(json.loads(read_show(path)))
+            zones = load_zones(json.loads(read_show(path)), self.zones)
         except (Exception, SystemExit) as e:  # any show may be opened; SystemExit: bk_viz on an unknown interface
             problem = f"cannot read the lights of {name}: {type(e).__name__} {e}"
             if (key, problem) != self.failed:
@@ -414,10 +427,13 @@ def receive(lights, sock, show_file, stop=lambda: False):
 
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--show", default=bk_live.SHOW, help="used until BK has a show open")
+    ap.add_argument("--venue", choices=VENUES, default="snv", help="whose zones (default snv)")
+    ap.add_argument("--show", default=None, help="used until BK has a show open (default: the show of the venue)")
     ap.add_argument("--port", type=int, default=PORT)
     ap.add_argument("--log", default=None)
     a = ap.parse_args(argv)
+    zones, default_show = VENUES[a.venue]
+    a.show = a.show or default_show
     out = logging.handlers.RotatingFileHandler(a.log, maxBytes=1_000_000, backupCount=3, encoding="utf-8") \
         if a.log else logging.StreamHandler()
     logging.basicConfig(level=logging.INFO, handlers=[out], format="%(asctime)s %(levelname)s %(message)s")
@@ -430,8 +446,8 @@ def main(argv=None):
             sock.settimeout(1.0)
             server = Server(("0.0.0.0", a.port), handler(lights))
             threading.Thread(target=server.serve_forever, daemon=True).start()
-            log.info("bk_lights %s on port %d", VERSION, a.port)
-            receive(lights, sock, ShowFile(a.show))
+            log.info("bk_lights %s (%s) on port %d", VERSION, a.venue, a.port)
+            receive(lights, sock, ShowFile(a.show, zones=zones))
     except Exception:
         log.exception("stopped")  # the scheduled task starts it again
         return 1
