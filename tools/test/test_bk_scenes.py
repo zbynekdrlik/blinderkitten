@@ -2,6 +2,7 @@
 import json
 import sys
 import threading
+import time
 import urllib.error
 import urllib.request
 from pathlib import Path
@@ -32,13 +33,19 @@ class FakeBk:
                      cue(2, "jantarova", "scene-06", command(21, red=1, amber=1), command(10, uv=1)),
                      cue(3, "kopia", "scene-01"), cue(4, "nova", "")]
         self.running, self.go_at, self.locked, self.started = 1.0, 100.0, False, []
-        self.up, self.session, self.sessions = True, 0, 0
+        self.up, self.session, self.sessions, self.run = True, 0, 0, 7
+        self.slow = 0       # seconds a reading takes
+        self.has_lock = True
 
     def connect(self):
         if not self.up:
             raise ConnectionRefusedError("refused")
         self.sessions += 1
         return Session(self, self.session)
+
+    def restart(self):
+        """a new process: old sessions, running cuelists and the lock are gone"""
+        self.session, self.run, self.running, self.locked, self.up = self.session + 1, self.run + 1, 1.0, False, True
 
     def go(self, number):
         self.running, self.go_at = number, self.go_at + 1
@@ -52,16 +59,25 @@ class Session:
         if not self.bk.up:
             raise ConnectionRefusedError("refused")
         if self.number != self.bk.session:
-            raise bk_mcp.McpError("HTTP 404: unknown session")
+            error = bk_mcp.McpError("HTTP 404: unknown session")
+            error.status = 404
+            raise error
+        time.sleep(self.bk.slow)
+        if a["cuelist"] == b.LOCK and not self.bk.has_lock:
+            raise bk_mcp.McpError("bk_cues: No cuelist 13")
+        if a["cuelist"] == b.LOCK:
+            if tool == "bk_go_cue":
+                assert a["cue"] == 1.0
+                self.bk.locked = True
+            return {"on": self.bk.locked, "cue": None, "goAt": 0, "goAgo": 0, "run": self.bk.run,
+                    "cues": [{"id": 1.0, "name": "zamok", "text": ""}]}
         if tool == "bk_go_cue":
-            assert a["cuelist"] == b.SCENES
+            assert 0 < a["within"] <= b.START_WITHIN_S
             self.bk.go(a["cue"])
             self.bk.started.append((a["cue"], a["fade"]))
-        elif a["cuelist"] == b.LOCK:
-            return {"on": self.bk.locked, "cue": None, "goAt": 0, "goAgo": 0, "cues": []}
         cues = [{k: v for k, v in c.items() if k != "data" or a.get("content")} for c in self.bk.cues]
         return {"on": self.bk.running is not None, "cue": self.bk.running, "goAt": self.bk.go_at, "goAgo": 5.0,
-                "cues": cues}
+                "run": self.bk.run, "cues": cues}
 
 
 @pytest.fixture
@@ -70,23 +86,41 @@ def bk():
 
 
 @pytest.fixture
-def ask(bk):
-    server = b.Server(("127.0.0.1", 0), None)
-    port = server.server_address[1]
-    server.RequestHandlerClass = b.handler(b.Scenes(b.Bk(bk.connect), wall=lambda: 1_000_000.0), port)
-    threading.Thread(target=server.serve_forever, daemon=True).start()
+def serve(bk):
+    servers = []
 
-    def ask(path, body=None, **headers):
-        data = None if body is None else body if isinstance(body, bytes) else json.dumps(body).encode()
-        request = urllib.request.Request(f"http://127.0.0.1:{port}{path}", data, headers)
-        try:
-            with urllib.request.urlopen(request, timeout=5) as r:
-                return r.status, json.load(r)
-        except urllib.error.HTTPError as e:
-            return e.code, json.load(e)
-    yield ask
-    server.shutdown()
-    server.server_close()
+    def serve(memory=None):
+        """the service as main() builds it -> ask(path, body, headers)"""
+        server = b.Server(("127.0.0.1", 0), None)
+        port = server.server_address[1]
+        scenes = b.Scenes(b.Bk(bk.connect), memory, wall=lambda: 1_000_000.0)
+        server.RequestHandlerClass = b.handler(scenes, port)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        servers.append(server)
+
+        def ask(path, body=None, **headers):
+            data = None if body is None else body if isinstance(body, bytes) else json.dumps(body).encode()
+            request = urllib.request.Request(f"http://127.0.0.1:{port}{path}", data, headers)
+            try:
+                with urllib.request.urlopen(request, timeout=5) as r:
+                    return r.status, json.load(r)
+            except urllib.error.HTTPError as e:
+                return e.code, json.load(e)
+        ask.scenes = scenes
+        return ask
+    yield serve
+    for server in servers:
+        server.shutdown()
+        server.server_close()
+
+
+@pytest.fixture
+def ask(serve):
+    return serve()
+
+
+ORDER = {"id": "scene-06", "fade_s": 1}
+NOT_READY = {"taken": False, "reason": "blinderkitten not ready"}
 
 
 def test_list_has_the_marked_scenes_with_their_colours(ask):
@@ -145,20 +179,82 @@ def test_bad_orders_start_nothing(ask, bk, body):
 def test_bk_closed_and_started_again(ask, bk):
     ask("/api/scene")
     bk.up = False
-    order = {"id": "scene-06", "fade_s": 1}
-    assert ask("/api/scene", order) == (200, {"taken": False, "reason": "blinderkitten not ready"})
+    assert ask("/api/scene", ORDER) == (200, NOT_READY)
     assert ask("/api/scene") == (503, {"error": "blinderkitten not ready"})
     assert ask("/api/scenes")[0] == 503
-    bk.up, bk.session = True, 1
+    bk.restart()
     assert bk.started == []  # nothing is done later
-    assert ask("/api/scene", order)[1] == {"taken": True}
+    assert ask("/api/scene", ORDER)[1] == {"taken": True}
 
 
 def test_a_restarted_bk_costs_no_order(ask, bk):
     ask("/api/scene")
-    bk.session = 1  # BK was restarted between two songs and does not know the session
-    assert ask("/api/scene", {"id": "scene-06", "fade_s": 1})[1] == {"taken": True}
+    bk.restart()  # between two songs
+    assert ask("/api/scene", ORDER)[1] == {"taken": True}
     assert bk.started == [(2.0, 1)]
+
+
+def test_a_start_that_would_come_late_is_refused(ask, bk):
+    bk.slow = b.START_WITHIN_S * 0.6  # two readings take longer than a start may wait
+    assert ask("/api/scene", ORDER)[1] == NOT_READY
+    assert bk.started == []
+
+
+def test_a_start_does_not_queue_behind_readers(ask, bk):
+    bk.slow = 1.0
+    reader = threading.Thread(target=ask, args=("/api/scenes",))
+    reader.start()
+    time.sleep(0.2)
+    begun = time.monotonic()
+    assert ask("/api/scene", ORDER)[1] == NOT_READY
+    assert time.monotonic() - begun < b.START_WITHIN_S + 0.3
+    reader.join()
+    assert bk.started == []
+
+
+def test_another_show_does_not_use_up_the_sessions_of_bk(ask, bk):
+    bk.has_lock = False
+    for _ in range(5):
+        assert ask("/api/scene", ORDER)[1] == NOT_READY
+    assert (bk.sessions, bk.started) == (1, [])
+    bk.has_lock = True
+    assert ask("/api/scene", ORDER)[1] == {"taken": True}
+
+
+def test_the_lock_holds_over_a_restart_of_bk_until_the_operators_release_it(ask, bk):
+    bk.locked = True
+    ask.scenes.watch()
+    bk.restart()
+    assert ask("/api/scene", ORDER)[1] == {"taken": False, "reason": "off"}
+    assert bk.locked  # the button on the desk is lit again
+    bk.locked = False
+    assert ask("/api/scene", ORDER)[1] == {"taken": True}
+    bk.restart()
+    assert ask("/api/scene")[1]["enabled"] is True and not bk.locked
+
+
+def test_a_restarted_service_remembers(serve, bk, tmp_path):
+    path = str(tmp_path / "state.json")
+    first = serve(b.Memory(path))
+    first("/api/scene", ORDER)
+    bk.locked = True
+    first.scenes.watch()
+    second = serve(b.Memory(path))
+    assert second("/api/scene")[1]["by"] == "wall-songs"
+    bk.restart()
+    assert serve(b.Memory(path))("/api/scene")[1]["enabled"] is False
+
+
+def test_a_broken_memory_does_not_stop_the_service(tmp_path):
+    (tmp_path / "state.json").write_text("{")
+    assert b.Memory(str(tmp_path / "state.json")).data["locked"] is False
+
+
+def test_a_doubled_id_is_reported_once(ask, caplog):
+    ask("/api/scenes")
+    ask("/api/scene")
+    assert [r.getMessage() for r in caplog.records].count(
+        "scene-01 stands in more than one cue, the first one counts") == 1
 
 
 def test_web_pages_are_refused(ask, bk):

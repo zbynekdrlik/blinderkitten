@@ -19,7 +19,7 @@ index f491c10..b113082 100644
  
  #include "./Common/Action/Action.h"
 diff --git a/Source/BKMcp.h b/Source/BKMcp.h
-index f4f5ee8..f829b5a 100644
+index f4f5ee8..9c2f9ce 100644
 --- a/Source/BKMcp.h
 +++ b/Source/BKMcp.h
 @@ -5,7 +5,8 @@
@@ -32,7 +32,15 @@ index f4f5ee8..f829b5a 100644
  
      The first time it is enabled it creates a Full Access client "claude" and writes its bearer
      to %APPDATA%/BlinderKitten/MCP/claude.token (the only copy; delete the file and revoke the
-@@ -107,6 +108,22 @@ private:
+@@ -80,6 +81,7 @@ public:
+ 
+     void startLoadFile() override
+     {
++        run = newRun();
+         if (server) server->invalidateDocument();
+         if (juce::MessageManager::getInstance()->isThisTheMessageThread()) organic.invalidateDocument(); else triggerAsyncUpdate();
+     }
+@@ -107,6 +109,26 @@ private:
          catch (const organic::mcp::Error& error) { LOGERROR("MCP: could not create the claude client: " << error.what()); }
      }
  
@@ -43,24 +51,28 @@ index f4f5ee8..f829b5a 100644
 +        return cuelist;
 +    }
 +
-+    static var cuelistState(Cuelist* cuelist)
++    std::atomic<int> run { newRun() }; // another number after every start of BK and every loading of a show
++
++    static int newRun() { return juce::Random::getSystemRandom().nextInt({1, INT32_MAX}); }
++
++    var cuelistState(Cuelist* cuelist)
 +    {
 +        const juce::ScopedLock lock(cuelist->CScuesAB);
 +        const bool running = cuelist->cueA != nullptr && !cuelist->wannaOff;
 +        return organic::mcp::object({{"on", cuelist->isCuelistOn->boolValue()}, {"goAt", cuelist->lastGoTS},
 +            {"goAgo", (Time::getMillisecondCounterHiRes() - cuelist->lastGoTS) / 1000.0},
-+            {"cue", running ? var(cuelist->cueA->id->floatValue()) : var()}});
++            {"run", (juce::int64)run.load()}, {"cue", running ? var(cuelist->cueA->id->floatValue()) : var()}});
 +    }
 +
      void registerOperations()
      {
          using namespace organic::mcp;
-@@ -150,6 +167,37 @@ private:
+@@ -150,6 +172,41 @@ private:
                  if (!juce::File::isAbsolutePath(args["path"].toString())) throw Error(-32602, "Use an absolute file path");
                  c.requireFile(juce::File(args["path"].toString()));
              });
 +        const var number = object({{"type", "number"}, {"minimum", 0}, {"maximum", 1000000}});
-+        add("bk_cues", "What a cuelist holds and runs: on, the ID of the running cue (null when none), goAt, a number that changes with every GO, whoever pressed it, and goAgo, the seconds since then. With content, each cue also carries its saved data as in the .olga file.",
++        add("bk_cues", "What a cuelist holds and runs: on, the ID of the running cue (null when none), goAt, a number that changes with every GO, whoever pressed it, goAgo, the seconds since then, and run, a number that changes when BK starts or loads a show. With content, each cue also carries its saved data as in the .olga file.",
 +            schema(object({{"cuelist", integerSchema(1, INT32_MAX)}, {"content", object({{"type", "boolean"}})}}), organic::mcp::array({"cuelist"})), inspect,
 +            [this](const var& args, Context&)
 +            {
@@ -76,10 +88,14 @@ index f4f5ee8..f829b5a 100644
 +                result.getDynamicObject()->setProperty("cues", cues);
 +                return result;
 +            });
-+        add("bk_go_cue", "Start one cue of a cuelist now, as its GO does, from the light that is on to the new one in the given number of seconds instead of the fade saved in the cue. The cue itself is not changed.",
-+            schema(object({{"cuelist", integerSchema(1, INT32_MAX)}, {"cue", number}, {"fade", object({{"type", "number"}, {"minimum", 0}, {"maximum", 3600}})}}), organic::mcp::array({"cuelist", "cue", "fade"})), control,
-+            [this](const var& args, Context&)
++        add("bk_go_cue", "Start one cue of a cuelist now, as its GO does, from the light that is on to the new one in the given number of seconds instead of the fade saved in the cue. The cue itself is not changed. With within, a call that BK gets to later than that many seconds after it came is refused, not done late.",
++            schema(object({{"cuelist", integerSchema(1, INT32_MAX)}, {"cue", number}, {"fade", object({{"type", "number"}, {"minimum", 0}, {"maximum", 3600}})},
++                {"within", object({{"type", "number"}, {"minimum", 0}, {"maximum", 30}})}}), organic::mcp::array({"cuelist", "cue", "fade"})), control,
++            [this](const var& args, Context& context)
 +            {
++                // the server gives every call 30 s from the moment it came
++                const double age = 30.0 - (context.deadline - Time::getMillisecondCounterHiRes()) / 1000.0;
++                if (args.hasProperty("within") && age > (double)args["within"]) throw Error(-32000, "Too late: the call waited " + String(age, 2) + " s");
 +                auto* cuelist = cuelistById(args["cuelist"]);
 +                for (auto* cue : cuelist->cues.items)
 +                {

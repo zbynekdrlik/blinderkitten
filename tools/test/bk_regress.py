@@ -70,6 +70,7 @@ on and off (#20), and two sACN outputs to a host name arrive as two different E1
 thru adds three pass-through outputs to the main interface over MCP, each must send exactly the main
 universe, also after the show is saved and BK is started again with it (#27).
 """
+import contextlib
 import itertools
 import json
 import os
@@ -78,7 +79,9 @@ import socket
 import struct
 import subprocess
 import sys
+import threading
 import time
+import urllib.request
 
 OSC_ADDR = ("127.0.0.1", 42000)
 PORTS = range(16454, 16466)
@@ -1269,27 +1272,48 @@ def scene_change(client, socks):
                         {"controlAddress": "/channelType", "value": f"/color/channelTypes/{c}"},
                         {"controlAddress": "/value", "value": v}]} for c, v in colour.items()]}}}]}}}
 
-    cuelist = create(client, find(client, "Cuelist", address="/cuelist")["handle"], "", "")
-    set_param(client, cuelist, "ID", 902)
-    cues = children(client, cuelist)["Cues"]["handle"]
-    m = client.call("organic_inspect", {"handle": cues})
-    client.call("bk_configure", {"handle": cues, "revision": m["revision"], "data": {
-        "items": [scene(1, red=1.0, green=0.0, blue=0.4), scene(2, red=0.0, green=1.0, blue=0.4)]}})
+    def new_cuelist(number, *cues):
+        cuelist = create(client, find(client, "Cuelist", address="/cuelist")["handle"], "", "")
+        set_param(client, cuelist, "ID", number)
+        handle = children(client, cuelist)["Cues"]["handle"]
+        m = client.call("organic_inspect", {"handle": handle})
+        client.call("bk_configure", {"handle": handle, "revision": m["revision"], "data": {"items": list(cues)}})
+        return cuelist, handle
+
+    def press(cuelist, name):
+        client.call("organic_trigger", {"handle": children(client, cuelist)[name]["handle"]})
+        time.sleep(1.0)
+
+    cuelist, cues = new_cuelist(902, scene(1, red=1.0, green=0.0, blue=0.4), scene(2, red=0.0, green=1.0, blue=0.4))
+    lock, _ = new_cuelist(903, {"type": "Cue", "niceName": "lock"})
     if client.call("bk_cues", {"cuelist": 902})["cue"] is not None:
         raise SystemExit("bk_cues: a cue runs before any GO")
     client.call("bk_go_cue", {"cuelist": 902, "cue": 1, "fade": 0})
     wait_stable(socks)
-    before, frames, start = state(), [], time.time()
-    ours = client.call("bk_go_cue", {"cuelist": 902, "cue": 2, "fade": 2})
-    while time.time() - start < 3.5:
-        frames.append((time.time() - start, {p: dmx for p, _, dmx in collect(socks, 0.02)}))
-    after = state()
+    with scene_service() as ask:  # the whole way wall-songs goes, on the real BK
+        press(lock, "GO")
+        if ask({"id": "scene-02", "fade_s": 2}) != {"taken": False, "reason": "off"} or ask()["enabled"]:
+            raise SystemExit("bk_scenes: the running lock cuelist does not lock")
+        press(lock, "OFF")
+        state_now = ask()
+        if (state_now["id"], state_now["by"], state_now["enabled"]) != ("scene-01", "hand", True):
+            raise SystemExit(f"bk_scenes: {state_now}")
+        before, frames, answers = state(), [], []
+        start = time.time()
+        sender = threading.Thread(target=lambda: answers.append(ask({"id": "scene-02", "fade_s": 2})))
+        sender.start()
+        measure(socks, frames, start)
+        sender.join()
+        after, state_now = state(), ask()
+    if answers != [{"taken": True}] or (state_now["id"], state_now["by"]) != ("scene-02", "wall-songs"):
+        raise SystemExit(f"bk_scenes: {answers} {state_now}")
+    ours = client.call("bk_cues", {"cuelist": 902})
     first, last, astray = crossfade(before, frames, after)
     print(f"  bk_go_cue with 2 s: the light moved from {first} to {last} s, astray {astray[:8]}", flush=True)
-    if first is None or first > 0.5 or not 1.6 < last - first < 2.4 or astray:
+    if first is None or first > 0.3 or not 1.6 < last - first < 2.4 or astray:
         raise SystemExit("bk_go_cue must go from one scene straight to the next in the given time")
     now = client.call("bk_cues", {"cuelist": 902, "content": True})
-    if (now["cue"], now["goAt"], now["on"]) != (2, ours["goAt"], True) or not 3 < now["goAgo"] < 60:
+    if (now["cue"], now["goAt"], now["on"]) != (2, ours["goAt"], True) or not 3 < now["goAgo"] < 60 or now["run"] != ours["run"]:
         raise SystemExit(f"bk_cues: {now['cue']} {now['goAt']} {now['goAgo']} after the GO {ours}")
     if [c["text"] for c in now["cues"]] != ["scene-01", "scene-02"] or "commands" not in now["cues"][0]["data"]["containers"]:
         raise SystemExit("bk_cues: the cues do not carry their text and content")
@@ -1298,17 +1322,42 @@ def scene_change(client, socks):
     if client.call("bk_cues", {"cuelist": 902})["goAt"] == ours["goAt"]:
         raise SystemExit("bk_cues: a GO by hand looks like ours")
     for wrong in ({"cuelist": 902, "cue": 3, "fade": 1}, {"cuelist": 999, "cue": 1, "fade": 1},
-                  {"cuelist": 902, "cue": 1, "fade": -1}):
+                  {"cuelist": 902, "cue": 1, "fade": -1}, {"cuelist": 902, "cue": 1, "fade": 1, "within": 0}):
         try:
             client.call("bk_go_cue", wrong)
         except bk_mcp_error():
             continue
         raise SystemExit(f"bk_go_cue took {wrong}")
-    client.call("organic_trigger", {"handle": children(client, cuelist)["OFF"]["handle"]})
-    time.sleep(1.0)
+    press(cuelist, "OFF")
     left = client.call("bk_cues", {"cuelist": 902})
     if left["on"] or left["cue"] is not None:
         raise SystemExit(f"bk_cues after OFF: {left}")
+
+
+def measure(socks, frames, start):
+    while time.time() - start < 3.5:
+        frames.append((time.time() - start, {p: dmx for p, _, dmx in collect(socks, 0.02)}))
+
+
+@contextlib.contextmanager
+def scene_service():
+    """tools/bk_scenes.py on the cuelists of this test -> ask(order) starts a scene, ask() tells the state"""
+    import bk_scenes
+    bk_scenes.SCENES, bk_scenes.LOCK = 902, 903
+    server = bk_scenes.Server(("127.0.0.1", 0), None)
+    port = server.server_address[1]
+    server.RequestHandlerClass = bk_scenes.handler(bk_scenes.Scenes(bk_scenes.Bk()), port)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+
+    def ask(order=None):
+        data = None if order is None else json.dumps(order).encode()
+        with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/scene", data, timeout=10) as answer:
+            return json.load(answer)
+    try:
+        yield ask
+    finally:
+        server.shutdown()
+        server.server_close()
 
 
 def bk_mcp_error():

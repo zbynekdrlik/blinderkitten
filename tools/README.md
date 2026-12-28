@@ -109,7 +109,8 @@ GET  http://127.0.0.1:42011/api/scene   {"id": "scene-03", "name": "...", "by": 
 POST http://127.0.0.1:42011/api/scene   {"id": "scene-03", "fade_s": 2.5}  ->  {"taken": true}
 ```
 
-`taken` is false with a `reason`: `off` (the operators locked it with the button "Farby iba rucne", cuelist 13),
+`taken` is false with a `reason`: `off` (the operators locked it with the button "Farby iba rucne", cuelist 13;
+the lock holds over a restart of BlinderKitten until they press it again),
 `unknown scene`, `blinderkitten not ready`. A GET answers 503 while BlinderKitten is not ready. POST needs no more
 than the two fields; `fade_s` is 0 to 10. A new scene is offered once its cue has a free `scene-NN` in "Cue text".
 
