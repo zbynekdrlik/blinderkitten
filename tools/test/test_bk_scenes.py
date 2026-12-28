@@ -62,6 +62,7 @@ class Session:
 
     def call(self, tool, a):
         if not self.bk.up:
+            time.sleep(self.bk.slow)  # Windows is slow to refuse
             raise ConnectionRefusedError("refused")
         if self.key != self.bk.key or self.number != self.bk.session:
             error = bk_mcp.McpError("refused")
