@@ -108,10 +108,10 @@ index 0000000..75cd998
 +};
 diff --git a/Source/Definitions/ChannelFamily/ChannelType/KelvinScale.h b/Source/Definitions/ChannelFamily/ChannelType/KelvinScale.h
 new file mode 100644
-index 0000000..de693dc
+index 0000000..5685394
 --- /dev/null
 +++ b/Source/Definitions/ChannelFamily/ChannelType/KelvinScale.h
-@@ -0,0 +1,47 @@
+@@ -0,0 +1,49 @@
 +#pragma once
 +#include <string>
 +
@@ -140,6 +140,7 @@ index 0000000..de693dc
 +	{
 +		double number = 0, step = 0;
 +		bool digits = false, end = false;
++		int decimals = 0;
 +		for (unsigned char c : text)
 +		{
 +			if (c == ' ' || c == 0xC2 || c == 0xA0) continue; // also the no-break space
@@ -148,13 +149,14 @@ index 0000000..de693dc
 +			{
 +				digits = true;
 +				if (step == 0) number = number * 10 + (c - '0');
-+				else { number += (c - '0') * step; step /= 10; }
++				else { number += (c - '0') * step; step /= 10; decimals++; }
 +			}
 +			else if ((c == '.' || c == ',') && step == 0) step = 0.1;
 +			else if (c == 'K' || c == 'k' || c == '%') end = true;
 +			else return false;
 +		}
 +		if (!digits || (number > max && number < 1000)) return false;
++		if (decimals == 3 && max > 1) return false; // "5.290" in % is meant as 5290 K
 +		result = number >= 1000 ? value(number) * max : number;
 +		return true;
 +	}

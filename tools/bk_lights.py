@@ -269,6 +269,19 @@ NO_NUMBERS = {"strength": None, "strength_avg": None, "colour": None, "kelvin": 
               "flashing": None, "since": None, "steady_s": None, "lights": None}
 
 
+def wall_clock(clock=time.monotonic, wall=time.time):
+    """Turns a time of `clock` into seconds since 1970, always the same for one moment unless the clock is set."""
+    offset = wall() - clock()
+
+    def convert(t):
+        nonlocal offset
+        now = wall() - clock()
+        if abs(now - offset) > 0.5:
+            offset = now
+        return t + offset
+    return convert
+
+
 def iso(t):
     return datetime.datetime.fromtimestamp(t, datetime.timezone.utc).isoformat(timespec="milliseconds")
 
@@ -346,6 +359,7 @@ class ShowFile:
         except OSError:
             key = (path, None)
         if key == self.loaded:
+            lights.set_problem(None)  # a save that could not be read is gone again
             return
         same_file = self.loaded is not None and self.loaded[0] == path
         if same_file and key != self.changed:  # just saved: let BK finish, read it next time
@@ -363,6 +377,7 @@ class ShowFile:
                 lights.set_problem(problem)
             else:
                 lights.set_show(None, name, problem)
+                self.loaded = None
             return  # and try again next time
         log.info("show %s: %s", path, {k: [fx["name"] for fx in z["lights"]] for k, z in zones.items()})
         lights.set_show(zones, name)
@@ -394,6 +409,7 @@ def receive(lights, sock, show_file, stop=lambda: False):
             except Exception as e:
                 log.exception("universe %d", got[0])
                 lights.set_show(None, lights.show_name, f"cannot follow the lights: {type(e).__name__} {e}")
+                show_file.loaded = None  # start again from the file
 
 
 def main(argv=None):
@@ -407,7 +423,7 @@ def main(argv=None):
     logging.basicConfig(level=logging.INFO, handlers=[out], format="%(asctime)s %(levelname)s %(message)s")
     try:
         lights = Lights(None, os.path.basename(a.show))
-        lights.wall = lambda t: t + time.time() - time.monotonic()
+        lights.wall = wall_clock()
         with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
             sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
             sock.bind(bk_live.SACN_ADDR)

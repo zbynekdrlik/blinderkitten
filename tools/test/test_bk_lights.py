@@ -248,6 +248,34 @@ def test_a_save_leaves_the_lights_undisturbed_and_a_broken_one_keeps_the_last(tm
     assert f.loaded[1] == 3 * 10**9
 
 
+def test_back_from_a_show_that_cannot_be_read(tmp_path):
+    write(tmp_path / "good.olga", show())
+    write(tmp_path / "old.olga", {**show(), "group": {"items": []}})
+    s, f = lights(), b.ShowFile(str(tmp_path / "good.olga"), titles=set)
+    for name in ("good.olga", "old.olga", "good.olga"):
+        f.titles = titles(name)
+        f.poll(s)
+        assert s.show_name == name and bool(s.zones) == (s.problem is None) == (name == "good.olga")
+
+
+def test_a_broken_save_that_is_put_back_is_no_problem_any_more(tmp_path):
+    import os
+    path = tmp_path / "a.olga"
+    s, f = lights(), b.ShowFile(str(path), titles=set)
+    for stamp, data, bad in ((1, show(), False), (2, "{", True), (1, show(), False)):
+        write(path, data)
+        os.utime(path, (stamp, stamp))
+        f.poll(s)
+        f.poll(s)
+        assert bool(s.problem) == bad and s.zones
+
+
+def test_since_stays_the_same_text_until_the_clock_is_set():
+    wall = iter((1000.0, 1000.004, 1000.003, 1060.0))
+    convert = b.wall_clock(clock=lambda: 0.0, wall=lambda: next(wall))
+    assert [convert(5) for _ in range(3)] == [1005.0, 1005.0, 1065.0]
+
+
 def test_a_show_that_could_not_be_opened_is_tried_again(tmp_path, monkeypatch):
     path = tmp_path / "a.olga"
     write(path, show())
@@ -288,8 +316,11 @@ def test_the_receiver_survives_what_the_socket_and_a_zone_throw(monkeypatch):
     s = lights()
     monkeypatch.setattr(b.time, "sleep", lambda t: None)
     monkeypatch.setattr(s.zones["pastor"], "feed", lambda *a: 1 / 0)
-    b.receive(s, Sock(), b.ShowFile("gone.olga", titles=set), stop=lambda: not answers)
-    assert 1 in s.dmx and s.problem
+    f = b.ShowFile("gone.olga", titles=set)
+    f.poll = lambda lights: None
+    f.loaded = ("gone.olga", 1)
+    b.receive(s, Sock(), f, stop=lambda: not answers)
+    assert 1 in s.dmx and s.problem and f.loaded is None
 
 
 def test_the_answers_carry_the_wall_clock():

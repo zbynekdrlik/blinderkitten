@@ -59,6 +59,11 @@ def test_a_slip_changes_nothing(scale, slip):
     assert scale(SPOT, (slip, 1))[1][0][1] == -1
 
 
+@pytest.mark.parametrize("limit", [1, 100, 255])
+def test_a_dot_for_the_thousands_changes_nothing_in_any_unit(scale, limit):
+    assert [v for _, v in scale(SPOT, ("5.290", limit), ("5,290", limit))[1]] == [-1, -1]
+
+
 @pytest.mark.parametrize("ends", [(0, 0), (0, 1), (-270, 270), (5000, 5000), (0, 7800)])
 def test_other_ranges_are_no_kelvin(scale, ends):
     assert scale(ends)[0] is False
