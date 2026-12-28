@@ -54,6 +54,10 @@ class NotReady(Exception):
     """BK does not answer (it is closed, starts, or is an old version)"""
 
 
+class TooLate(NotReady):
+    """BK answers, but this caller cannot be served in time"""
+
+
 class BadRequest(Exception):
     pass
 
@@ -99,19 +103,22 @@ class Bk:
     """BK's MCP server. It allows 128 sessions and keeps them for an hour, so a new one is opened only when
     BK does not know ours (it was restarted) or does not answer, not after every refused call."""
 
-    def __init__(self, connect=None):
-        self.connect = connect or self._connect
+    def __init__(self, connect=None, reach=None):
+        self.connect, self.reach = connect or self._connect, reach or self._reach
         self.client = None
 
     @staticmethod
     def _connect():
         with open(bk_mcp.default_token_file(), encoding="utf-8") as f:
-            client = bk_mcp.Client(f.read().strip(), timeout=BK_TIMEOUT_S)
+            return bk_mcp.Client(f.read().strip(), timeout=BK_TIMEOUT_S).connect()
+
+    @staticmethod
+    def _reach():
         socket.create_connection(("127.0.0.1", BK_PORT), REACH_S).close()
-        return client.connect()
 
     def call(self, tool, **arguments):
         try:
+            self.reach()
             if self.client is not None:
                 try:
                     return self.client.call(tool, arguments)
@@ -172,18 +179,21 @@ class Scenes:
     @contextlib.contextmanager
     def _bk(self, arrived, reading):
         """Our turn with BK. Nobody queues: with BK closed the callers would pile up behind each other."""
-        if reading and self.failed and arrived - self.failed[0] < 1.0:
-            raise NotReady(self.failed[1])
+        failed = self.failed
+        if reading and failed and arrived - failed[0] < 1.0:
+            raise NotReady(failed[1])
         if not self.lock.acquire(timeout=START_WITHIN_S):
-            raise NotReady("busy")
+            raise TooLate("busy")
         try:
             yield
             if self.failed:
                 log.info("BK answers again")
             self.failed = None
+        except TooLate:
+            raise
         except NotReady as e:
-            if not self.failed:
-                log.warning("BK does not answer: %s", e)
+            if not self.failed or self.failed[1] != str(e):
+                log.warning("BK is not ready: %s", e)
             self.failed = self.clock(), str(e)
             raise
         finally:
@@ -218,6 +228,7 @@ class Scenes:
 
     def list(self):
         with self._bk(self.clock(), reading=True):
+            self._locked()  # refuses a show that is not ours
             cues = self.bk.call("bk_cues", cuelist=SCENES, content=True)["cues"]
             return {"scenes": [{"id": i, "name": c["name"], "base": colour(c["data"], BASE),
                                 "effect": colour(c["data"], EFFECT)} for i, c in self._by_id(cues).items()]}
@@ -257,7 +268,7 @@ class Scenes:
                 return self._refuse(scene, "unknown scene")
             left = START_WITHIN_S - (self.clock() - arrived)
             if left <= 0:
-                raise NotReady("too late for this start")
+                raise TooLate("too late for this start")
             done = self.bk.call("bk_go_cue", cuelist=SCENES, cue=cue["id"], fade=fade, within=left)
             self.memory.set(ours=[done["run"], done["goAt"]])
         log.info("%s %s started, %g s", scene, cue["name"], fade)

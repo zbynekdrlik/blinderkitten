@@ -44,6 +44,10 @@ class FakeBk:
         self.sessions += 1
         return Session(self, self.session, self.key)
 
+    def reach(self):
+        if not self.up:
+            raise ConnectionRefusedError("refused")
+
     def restart(self):
         """a new process: old sessions, running cuelists and the lock are gone"""
         self.session, self.run, self.running, self.locked, self.up = self.session + 1, self.run + 1, 1.0, False, True
@@ -94,7 +98,7 @@ def serve(bk):
         """the service as main() builds it -> ask(path, body, headers)"""
         server = b.Server(("127.0.0.1", 0), None)
         port = server.server_address[1]
-        scenes = b.Scenes(b.Bk(bk.connect), memory, wall=lambda: 1_000_000.0)
+        scenes = b.Scenes(b.Bk(bk.connect, bk.reach), memory, wall=lambda: 1_000_000.0)
         server.RequestHandlerClass = b.handler(scenes, port)
         threading.Thread(target=server.serve_forever, daemon=True).start()
         servers.append(server)
@@ -318,7 +322,28 @@ def test_a_closed_bk_is_known_at_once_and_logged_once(monkeypatch, tmp_path, cap
         with pytest.raises(b.NotReady):
             scenes.start(ORDER)
     assert all(timeout <= 0.3 for _, timeout in asked)
-    assert len([r for r in caplog.records if "does not answer" in r.getMessage()]) == 1
+    assert len([r for r in caplog.records if "is not ready" in r.getMessage()]) == 1
+
+
+def test_another_reason_is_logged_too_and_the_same_one_once(ask, bk, caplog):
+    bk.up = False
+    ask("/api/scene")
+    bk.has_lock = False
+    bk.restart()  # opened with another show
+    for _ in range(2):
+        ask.scenes.failed = (0, ask.scenes.failed[1])  # a second later
+        assert ask("/api/scenes")[0] == 503
+        ask("/api/scene", ORDER)
+    said = [r.getMessage() for r in caplog.records if "is not ready" in r.getMessage()]
+    assert len(said) == 2 and "refused" in said[0] and "No cuelist 13" in said[1]
+
+
+def test_a_bk_closed_under_an_open_session_is_not_asked(ask, bk):
+    ask("/api/scene")
+    bk.slow, bk.up = 2, False
+    begun = time.monotonic()
+    assert ask("/api/scene", ORDER)[1] == NOT_READY
+    assert time.monotonic() - begun < 0.5
 
 
 def test_bk_that_answers_again_is_logged(ask, bk, caplog):
