@@ -1,9 +1,9 @@
 diff --git a/Source/Definitions/ChannelFamily/ChannelType/ChannelValueParameter.h b/Source/Definitions/ChannelFamily/ChannelType/ChannelValueParameter.h
 new file mode 100644
-index 0000000..315a427
+index 0000000..75cd998
 --- /dev/null
 +++ b/Source/Definitions/ChannelFamily/ChannelType/ChannelValueParameter.h
-@@ -0,0 +1,107 @@
+@@ -0,0 +1,102 @@
 +#pragma once
 +#include "JuceHeader.h"
 +#include "ChannelType.h"
@@ -31,11 +31,6 @@ index 0000000..315a427
 +		}
 +	}
 +	return scale;
-+}
-+
-+inline double numberInText(const String& text)
-+{
-+	return text.trimStart().replace(",", ".").initialSectionContainingOnly("0123456789.-").getDoubleValue();
 +}
 +
 +// A value 0..1 of the channel type chosen in `channelType`.
@@ -94,8 +89,8 @@ index 0000000..315a427
 +		void labelTextChanged(Label* l) override
 +		{
 +			if (p.wasObjectDeleted() || p == nullptr) return;
-+			if (!l->getText().containsAnyOf("0123456789")) return;
-+			p->setUndoableValueForSelected(p->getValue(), jlimit(0.0, 1.0, scale.typed(numberInText(l->getText()), 1)));
++			double value = 0;
++			if (scale.typed(l->getText().toStdString(), 1, value)) p->setUndoableValueForSelected(p->getValue(), value);
 +		}
 +	};
 +
@@ -113,11 +108,12 @@ index 0000000..315a427
 +};
 diff --git a/Source/Definitions/ChannelFamily/ChannelType/KelvinScale.h b/Source/Definitions/ChannelFamily/ChannelType/KelvinScale.h
 new file mode 100644
-index 0000000..43d8fa3
+index 0000000..de693dc
 --- /dev/null
 +++ b/Source/Definitions/ChannelFamily/ChannelType/KelvinScale.h
-@@ -0,0 +1,24 @@
+@@ -0,0 +1,47 @@
 +#pragma once
++#include <string>
 +
 +// A channel whose physical range is given in kelvin (both ends 1000 or more, e.g. a CTC channel of a white
 +// spot) shows its value in kelvin and takes a typed one. The value itself stays 0..1. (#46)
@@ -138,8 +134,30 @@ index 0000000..43d8fa3
 +		return v < 0 ? 0 : (v > 1 ? 1 : v);
 +	}
 +
-+	// a typed number: from 1000 up it is kelvin, below it is the plain value of a control that ends at `max`
-+	double typed(double number, double max) const { return number >= 1000 ? value(number) * max : number; }
++	// A typed text for a control that ends at `max`: "5290", "5 290 K" is kelvin, "0,5" a plain value.
++	// Anything else ("500", "5.290", "1/2") gives false: a slip must not jump the light to its end.
++	bool typed(const std::string& text, double max, double& result) const
++	{
++		double number = 0, step = 0;
++		bool digits = false, end = false;
++		for (unsigned char c : text)
++		{
++			if (c == ' ' || c == 0xC2 || c == 0xA0) continue; // also the no-break space
++			if (end) return false;
++			if (c >= '0' && c <= '9')
++			{
++				digits = true;
++				if (step == 0) number = number * 10 + (c - '0');
++				else { number += (c - '0') * step; step /= 10; }
++			}
++			else if ((c == '.' || c == ',') && step == 0) step = 0.1;
++			else if (c == 'K' || c == 'k' || c == '%') end = true;
++			else return false;
++		}
++		if (!digits || (number > max && number < 1000)) return false;
++		result = number >= 1000 ? value(number) * max : number;
++		return true;
++	}
 +};
 diff --git a/Source/Definitions/Command/Command.cpp b/Source/Definitions/Command/Command.cpp
 index 69343fd..9c5398b 100644
@@ -247,7 +265,7 @@ index 4d80c94..7e6f53e 100644
  
  PresetValue::~PresetValue()
 diff --git a/Source/UI/Encoders.cpp b/Source/UI/Encoders.cpp
-index dea23f5..4c59715 100644
+index dea23f5..ee94929 100644
 --- a/Source/UI/Encoders.cpp
 +++ b/Source/UI/Encoders.cpp
 @@ -15,6 +15,7 @@
@@ -266,20 +284,25 @@ index dea23f5..4c59715 100644
          //labels[i]->repaint();
      }
      //repaint();
-@@ -517,6 +519,25 @@ void Encoders::updateChannels()
+@@ -517,6 +519,30 @@ void Encoders::updateChannels()
      });
  }
  
 +// kelvin instead of 0-1, % or 255 for a channel with a kelvin range (#46); a typed value from 1000 up is kelvin
 +void Encoders::updateEncoderText(int index)
 +{
++    const MessageManagerLock mmLock; // a mapping can come from another thread
 +    Slider* s = encoders[index];
 +    const int channelId = index + encodersOffset;
 +    const KelvinScale scale = mode < 2 && channelId < channels.size() ? kelvinScaleOf(channels[channelId]) : KelvinScale();
 +    if (scale.isValid()) {
 +        const double max = encoderRange == 1 ? 100 : (encoderRange == 2 ? 255 : 1);
 +        s->textFromValueFunction = [scale, max](double v) { return String(scale.kelvin(v / max)) + " K"; };
-+        s->valueFromTextFunction = [scale, max](const String& text) { return scale.typed(numberInText(text), max); };
++        s->valueFromTextFunction = [scale, max, s](const String& text) {
++            double value = s->getValue();
++            scale.typed(text.toStdString(), max, value);
++            return value;
++        };
 +    }
 +    else {
 +        if (s->textFromValueFunction == nullptr) return;

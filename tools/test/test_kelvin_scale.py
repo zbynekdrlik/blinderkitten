@@ -9,8 +9,10 @@ HEADER = "+++ b/Source/Definitions/ChannelFamily/ChannelType/KelvinScale.h\n"
 DRIVER = """
 #include "KelvinScale.h"
 #include <cstdio>
-int main() { KelvinScale s; double v, max; std::scanf("%lf %lf", &s.from, &s.to); std::printf("%d\\n", s.isValid());
-  while (std::scanf("%lf %lf", &v, &max) == 2) std::printf("%d %.6f\\n", s.kelvin(v), s.typed(v, max)); }
+#include <cstdlib>
+int main() { KelvinScale s; double max; char text[99]; std::scanf("%lf %lf", &s.from, &s.to); std::printf("%d\\n", s.isValid());
+  while (std::scanf("%lf;%98[^;];", &max, text) == 2) {
+    double v = -1; s.typed(text, max, v); std::printf("%d %.6f\\n", s.kelvin(std::atof(text)), v); } }
 """
 SPOT = (2680, 7800)  # RevueLED 120 COB True White: DMX 6..255 = 2800..7800 K
 
@@ -25,7 +27,7 @@ def scale(tmp_path_factory):
     subprocess.run(["g++", "-std=c++17", "-Wall", "-Werror", "-o", d / "kelvin", d / "main.cpp"], check=True)
 
     def run(ends, *rows):
-        text = " ".join(str(x) for row in (ends, *rows) for x in row)
+        text = f"{ends[0]} {ends[1]} " + "".join(f"{limit};{typed};" for typed, limit in rows)
         lines = subprocess.run([d / "kelvin"], input=text, capture_output=True, text=True, check=True).stdout.splitlines()
         return lines[0] == "1", [(int(k), float(v)) for k, v in map(str.split, lines[1:])]
     return run
@@ -45,6 +47,16 @@ def test_kelvin_can_be_typed_in_every_unit_of_the_encoder(scale):
 def test_a_small_number_is_the_plain_value(scale):
     _, rows = scale(SPOT, (0.5, 1), (50, 100), (255, 255))
     assert [v for _, v in rows] == [0.5, 50, 255]
+
+
+def test_the_ways_to_write_a_number(scale):
+    _, rows = scale(SPOT, ("5 290 K", 1), ("5290k", 100), ("5\u00a0290", 1), ("0,5", 1), ("50 %", 100))
+    assert [v for _, v in rows] == pytest.approx([0.509766, 50.9766, 0.509766, 0.5, 50], abs=1e-3)
+
+
+@pytest.mark.parametrize("slip", ["5.290", "5,290", "500", "1/2", "-1", "K", "abc", "5290 K 1", "1.2.3"])
+def test_a_slip_changes_nothing(scale, slip):
+    assert scale(SPOT, (slip, 1))[1][0][1] == -1
 
 
 @pytest.mark.parametrize("ends", [(0, 0), (0, 1), (-270, 270), (5000, 5000), (0, 7800)])

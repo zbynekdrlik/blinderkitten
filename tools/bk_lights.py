@@ -73,6 +73,10 @@ def load_zones(show, zones=None):
         found = [lights[i] for i in sorted(ids) if i in lights]
         if not found or not set(z.get("fixtures", ())) <= set(lights):
             raise ValueError(f"zone {key}: lights {sorted(ids)} are not all patched")
+        for fx in found:
+            last = fx["address"] + max(off for block in (fx["channels"], *fx["pixels"]) for off in block.values())
+            if last > 512:
+                raise ValueError(f"zone {key}: {fx['name']} reaches channel {last}, past the end of its universe")
         out[key] = {"label": z["label"], "lights": found}
     return out
 
@@ -91,9 +95,10 @@ def light_value(fx, dmx):
     dim = level(ch["dimmer"]) if "dimmer" in ch else 1.0
     colours = [c for c in RGB_OF if c in ch or any(c in p for p in fx["pixels"])]
     if colours:
-        # the colour channels before the pixels colour the whole bar, the brighter one shows
-        heads = [{c: max(level(h[c]) if c in h else 0.0, level(ch[c]) if c in ch else 0.0) for c in colours}
-                 for h in fx["pixels"] or [ch]]
+        # the colour channels before the pixels of a bar are the total dimmer of each colour
+        total = {c: level(ch[c]) if c in ch else 1.0 for c in colours}
+        heads = [{c: total[c] * level(h[c]) if c in h else 0.0 for c in colours}
+                 for h in fx["pixels"]] or [total]
         strength = dim * sum(max(h.values()) for h in heads) / len(heads)
         mix = {c: dim * sum(h[c] for h in heads) / len(heads) for c in colours}
     else:
@@ -197,7 +202,9 @@ class Zone:
 
 
 class Lights:
-    """The state between the receiver and the readers."""
+    """The state between the receiver and the readers. All times are of one clock that never jumps."""
+
+    wall = staticmethod(lambda t: t)  # such a time -> seconds since 1970, for the answers
 
     def __init__(self, zones, show_name):
         self.lock = threading.Lock()
@@ -205,10 +212,16 @@ class Lights:
         self.set_show(zones, show_name)
 
     def set_show(self, zones, show_name, problem=None):
-        """zones None: the open show cannot be resolved, so no zone has a value."""
+        """zones None: the open show cannot be resolved, so no zone has a value. The same lights go on undisturbed."""
         with self.lock:
-            self.zones = {k: Zone(z["label"], z["lights"]) for k, z in (zones or {}).items()}
-            self.show_name, self.problem = show_name, problem
+            if zones is None or zones != getattr(self, "loaded", None):
+                self.zones = {k: Zone(z["label"], z["lights"]) for k, z in (zones or {}).items()}
+            self.loaded, self.show_name, self.problem = zones, show_name, problem
+
+    def set_problem(self, problem):
+        """The zones stay as they were read last."""
+        with self.lock:
+            self.problem = problem
 
     def feed(self, now, universe, levels):
         with self.lock:
@@ -228,17 +241,16 @@ class Lights:
                 fresh = z.value is not None and all(now - self.seen.get(u, 0) <= STALE_S for u in z.universes)
                 live = live and fresh
                 zones[key] = {"name": z.label, "live": fresh, **(self._numbers(z, now) if fresh else NO_NUMBERS)}
-            return {"version": VERSION, "now": iso(now), "live": live, "show": self.show_name,
+            return {"version": VERSION, "now": iso(self.wall(now)), "live": live, "show": self.show_name,
                     "problem": self.problem or (None if live else "no DMX from BlinderKitten"), "zones": zones}
 
-    @staticmethod
-    def _numbers(z, now):
+    def _numbers(self, z, now):
         v = z.value
         return {"strength": round(v["strength"], 3), "strength_avg": round(z.average(now), 3),
                 "colour": v["colour"] and [round(c, 3) for c in v["colour"]],
                 "kelvin": v["kelvin"] and int(round(v["kelvin"], -1)),
                 "mix": {c: round(x, 3) for c, x in v["mix"].items()}, "flashing": z.flashing(now),
-                "since": iso(z.since), "steady_s": round(max(0.0, now - z.since), 1),
+                "since": iso(self.wall(z.since)), "steady_s": round(max(0.0, now - z.since), 1),
                 "lights": {n: round(s, 3) for n, s in v["lights"].items()}}
 
     def status(self, now):
@@ -263,7 +275,7 @@ def iso(t):
 
 # ---- the network
 
-def handler(lights, clock=time.time):
+def handler(lights, clock=time.monotonic):
     class Handler(BaseHTTPRequestHandler):
         timeout = 5  # a reader that hangs loses its connection
 
@@ -300,12 +312,25 @@ class Server(ThreadingHTTPServer):
         log.info("reader %s went away: %s", client_address[0], sys.exc_info()[1])
 
 
+def read_show(path):
+    """The bytes of the show, read in one go and without keeping BK from replacing the file meanwhile."""
+    if os.name != "nt":
+        with open(path, "rb") as f:
+            return f.read()
+    import _winapi
+    import msvcrt
+    share_all, open_existing = 7, 3  # read, write and delete by others stay allowed; open() refuses the delete
+    handle = _winapi.CreateFile(path, _winapi.GENERIC_READ, share_all, 0, open_existing, 0, 0)
+    with os.fdopen(msvcrt.open_osfhandle(handle, os.O_RDONLY | os.O_BINARY), "rb") as f:
+        return f.read()
+
+
 class ShowFile:
     """Follows the show BK has open: another file or a new save changes the patch."""
 
     def __init__(self, default, titles=bk_live.window_titles):
         self.default, self.titles = default, titles
-        self.loaded = None
+        self.loaded = self.changed = self.failed = None
 
     def path(self):
         try:
@@ -322,25 +347,32 @@ class ShowFile:
             key = (path, None)
         if key == self.loaded:
             return
+        same_file = self.loaded is not None and self.loaded[0] == path
+        if same_file and key != self.changed:  # just saved: let BK finish, read it next time
+            self.changed = key
+            return
         name = os.path.basename(path)
         try:
-            with open(path, encoding="utf-8") as f:
-                zones = load_zones(json.load(f))
-        except (OSError, ValueError, KeyError, SystemExit) as e:  # SystemExit: bk_viz on an unknown interface
-            log.error("show %s: %s", path, e)
-            lights.set_show(None, name, f"cannot read the lights of {name}: {e}")
-            if isinstance(e, json.JSONDecodeError):
-                return  # BK may be in the middle of saving: try again
-        else:
-            log.info("show %s: %s", path, {k: [fx["name"] for fx in z["lights"]] for k, z in zones.items()})
-            lights.set_show(zones, name)
-        self.loaded = key
+            zones = load_zones(json.loads(read_show(path)))
+        except (Exception, SystemExit) as e:  # any show may be opened; SystemExit: bk_viz on an unknown interface
+            problem = f"cannot read the lights of {name}: {type(e).__name__} {e}"
+            if (key, problem) != self.failed:
+                log.error("show %s: %s", path, problem)
+                self.failed = key, problem
+            if same_file:
+                lights.set_problem(problem)
+            else:
+                lights.set_show(None, name, problem)
+            return  # and try again next time
+        log.info("show %s: %s", path, {k: [fx["name"] for fx in z["lights"]] for k, z in zones.items()})
+        lights.set_show(zones, name)
+        self.loaded, self.failed = key, None
 
 
 def receive(lights, sock, show_file, stop=lambda: False):
     next_poll, was_live = 0.0, None
     while not stop():
-        now = time.time()
+        now = time.monotonic()
         if now >= next_poll:
             show_file.poll(lights)
             live = bool(lights.seen) and now - max(lights.seen.values()) <= STALE_S
@@ -349,11 +381,19 @@ def receive(lights, sock, show_file, stop=lambda: False):
                 was_live = live
             next_poll = now + 5
         try:
-            got = bk_live.parse_sacn(sock.recv(1024))
+            got = bk_live.parse_sacn(sock.recv(65536))
         except TimeoutError:
             continue
+        except OSError as e:
+            log.error("receiving: %s", e)
+            time.sleep(1)
+            continue
         if got:
-            lights.feed(time.time(), *got)
+            try:
+                lights.feed(time.monotonic(), *got)
+            except Exception as e:
+                log.exception("universe %d", got[0])
+                lights.set_show(None, lights.show_name, f"cannot follow the lights: {type(e).__name__} {e}")
 
 
 def main(argv=None):
@@ -367,6 +407,7 @@ def main(argv=None):
     logging.basicConfig(level=logging.INFO, handlers=[out], format="%(asctime)s %(levelname)s %(message)s")
     try:
         lights = Lights(None, os.path.basename(a.show))
+        lights.wall = lambda t: t + time.time() - time.monotonic()
         with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
             sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
             sock.bind(bk_live.SACN_ADDR)

@@ -87,6 +87,9 @@ One entry per zone: `pastor`, `worship`, `backlight`, `background_bars`, `backgr
 | `since`, `steady_s` | since when strength and colour stand (within 2 %); a running fade keeps it at 0 |
 | `lights` | strength of every single light |
 
+`problem` says why there is no value. It can also stand beside good values: then the last save of the show could not be
+read and the zones are those from before it.
+
 It says what is sent to the lights, not whether a lamp is broken or unplugged. `strength` is the DMX level,
 not lux. The panels have no known kelvin. Example answers: `tools/test/bk_lights_samples.json`.
 

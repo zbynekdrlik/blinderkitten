@@ -15,6 +15,9 @@ $settings = New-ScheduledTaskSettingsSet -MultipleInstances IgnoreNew -Execution
     -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -Priority 7
 $who = New-ScheduledTaskPrincipal -UserId $env:USERNAME -LogonType Interactive
 Register-ScheduledTask -TaskName $name -Action $action -Trigger $trigger, $again -Settings $settings -Principal $who -Force | Out-Null
+if (-not (Get-NetFirewallRule -DisplayName $name -ErrorAction SilentlyContinue)) {
+    New-NetFirewallRule -DisplayName $name -Direction Inbound -Protocol TCP -LocalPort 42010 -RemoteAddress LocalSubnet -Action Allow | Out-Null
+}
 Start-ScheduledTask -TaskName $name
 Start-Sleep 4
 Invoke-RestMethod http://127.0.0.1:42010/api/status | ConvertTo-Json -Depth 5

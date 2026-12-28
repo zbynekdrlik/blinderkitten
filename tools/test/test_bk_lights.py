@@ -59,6 +59,9 @@ def frame(**levels):
     return bytes(data)
 
 
+TOTALS = {f"a{3 + i}": 255 for i in range(6)}  # the bar's total dimmer of each colour, as every scene sets them
+
+
 def lights(name="show.olga"):
     return b.Lights(b.load_zones(show()), name)
 
@@ -127,8 +130,18 @@ def test_a_warm_mix_with_the_white_led_stays_warm():
 def test_the_bars_mean_their_pixels_through_the_master():
     s = lights()
     # the first of three pixels blue, master at half
-    z = zone(s, play(s, 0, 1, frame(), frame(a1=128, a12=255)), "background_bars")
+    z = zone(s, play(s, 0, 1, frame(), frame(a1=128, **TOTALS, a12=255)), "background_bars")
     assert z["strength"] == pytest.approx(0.167, abs=0.002) and z["colour"] == [0, 0, 1]
+
+
+def test_the_totals_of_a_bar_dim_its_pixels_and_are_no_light_themselves():
+    s = lights()
+    now = play(s, 0, 1, frame(), frame(a1=255, **TOTALS))
+    z = zone(s, now, "background_bars")
+    assert z["strength"] == 0 and z["colour"] is None
+    pixels = {f"a{10 + 6 * p + i}": 255 for p in range(3) for i in (0, 1)}  # red and green
+    z = zone(s, play(s, now, 1, frame(), frame(a1=255, a3=128, **pixels)), "background_bars")
+    assert z["strength"] == pytest.approx(0.502, abs=0.001) and z["colour"] == [1, 0, 0]
 
 
 def test_the_open_shutter_of_a_beam_is_no_strobe_and_a_strobe_is():
@@ -150,7 +163,7 @@ def test_a_software_strobe_is_seen_and_forgotten():
 
 def test_a_chase_over_the_pixels_flashes_though_the_sum_stands():
     s = lights()
-    now = play(s, 0, 3, frame(), lambda t: frame(a1=255, **{f"a{10 + 6 * (int(t * 6) % 3)}": 255}))
+    now = play(s, 0, 3, frame(), lambda t: frame(a1=255, **TOTALS, **{f"a{10 + 6 * (int(t * 6) % 3)}": 255}))
     z = zone(s, now, "background_bars")
     assert z["strength"] == pytest.approx(1 / 3, abs=0.001) and z["flashing"] is True
 
@@ -211,6 +224,80 @@ def test_a_half_written_show_is_read_again(tmp_path):
     os.utime(path, ns=(stat.st_atime_ns, stat.st_mtime_ns))
     f.poll(s)
     assert s.problem is None
+
+
+def write(path, data):
+    path.write_text(data if isinstance(data, str) else json.dumps(data), encoding="utf-8")
+
+
+def test_a_save_leaves_the_lights_undisturbed_and_a_broken_one_keeps_the_last(tmp_path):
+    import os
+    path = tmp_path / "a.olga"
+    write(path, show())
+    s, f = lights(), b.ShowFile(str(path), titles=set)
+    f.poll(s)
+    now = play(s, 0, 5, frame(**PASTOR))
+    for n, data in enumerate((show(), "{", show()), 1):
+        write(path, data)
+        os.utime(path, (n, n))
+        f.poll(s)
+        assert f.loaded[1] != n * 10**9  # not read while BK may still be writing it
+        f.poll(s)
+        assert (s.problem is None) == (data != "{")
+        assert zone(s, now, "pastor")["steady_s"] > 4.9
+    assert f.loaded[1] == 3 * 10**9
+
+
+def test_a_show_that_could_not_be_opened_is_tried_again(tmp_path, monkeypatch):
+    path = tmp_path / "a.olga"
+    write(path, show())
+    s, f, read = lights(), b.ShowFile(str(path), titles=set), b.read_show
+    monkeypatch.setattr(b, "read_show", lambda p: (_ for _ in ()).throw(PermissionError("busy")))
+    f.poll(s)
+    assert "busy" in s.problem
+    monkeypatch.setattr(b, "read_show", read)
+    f.poll(s)
+    assert s.problem is None and s.zones
+
+
+@pytest.mark.parametrize("break_it", [
+    lambda d: d["fixtureType"]["items"][0].update(niceName=""),
+    lambda d: next(f for f in d["fixture"]["items"] if f["parameters"][0]["value"] == 2)["containers"]["patch"][
+        "items"][0]["parameters"][2].update(value=512),
+    lambda d: d.update(fixture=[])])
+def test_a_strange_show_is_a_problem_and_no_end(tmp_path, break_it):
+    odd = show()
+    break_it(odd)
+    write(tmp_path / "a.olga", odd)
+    s, f = lights(), b.ShowFile(str(tmp_path / "a.olga"), titles=set)
+    f.poll(s)
+    assert "a.olga" in s.problem and s.snapshot(0)["live"] is False
+
+
+def test_the_receiver_survives_what_the_socket_and_a_zone_throw(monkeypatch):
+    from sacn_send import packet
+    good = packet(b"0" * 16, 1, frame(**PASTOR), 0)
+    answers = [OSError("message too long"), b"rubbish", good, good]
+
+    class Sock:
+        def recv(self, size):
+            a = answers.pop(0)
+            if isinstance(a, Exception):
+                raise a
+            return a
+    s = lights()
+    monkeypatch.setattr(b.time, "sleep", lambda t: None)
+    monkeypatch.setattr(s.zones["pastor"], "feed", lambda *a: 1 / 0)
+    b.receive(s, Sock(), b.ShowFile("gone.olga", titles=set), stop=lambda: not answers)
+    assert 1 in s.dmx and s.problem
+
+
+def test_the_answers_carry_the_wall_clock():
+    s = lights()
+    s.wall = lambda t: t + 1000
+    now = play(s, 0, 1, frame(**PASTOR))
+    assert s.snapshot(now)["now"].startswith("1970-01-01T00:16:40.9")
+    assert zone(s, now, "pastor")["since"].startswith("1970-01-01T00:16:40.0")
 
 
 @pytest.fixture
@@ -293,7 +380,7 @@ def test_bk_live_dmx_listens_itself_without_the_service(monkeypatch, capsys):
 
 def samples():
     """What a reader gets in typical moments of a service."""
-    background = frame(a1=255, **{f"a{10 + 6 * p + i}": v for p in range(3) for i, v in enumerate((0, 40, 255))})
+    background = frame(a1=255, **TOTALS, **{f"a{10 + 6 * p + i}": v for p in range(3) for i, v in enumerate((0, 40, 255))})
     pars = {"a100": 224, "a101": 179, "a102": 112, "a104": 255, "a110": 224, "a113": 255, "a120": 224, "a123": 255}
     worship = {"a10": 178, "a12": 130, "a30": 178, "a32": 130, "a40": 178, "a42": 130, "a50": 178}
     scenes = {
