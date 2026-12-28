@@ -38,7 +38,7 @@ paths:
   over sACN unicast 127.0.0.1:5568 through `pass_through` targets on each real interface, because
   Resolume owns Art-Net 6454. sACN needs E1.31 framing vector 2 (data).
 - QLC+ 5 visualiser (#17, owner prefers it to Unreal): `tools/bk_qlc.py` writes the .qxw and .qxf
-  fixtures (`%USERPROFILE%\QLC+5\Fixtures`); it reads the same sACN feed as the Unreal path
+  fixtures (`%USERPROFILE%\QLC+\Fixtures`, not `QLC+5`: without them every light is white); it reads the same sACN feed as the Unreal path
   (BK viz1..4, universes 1-4 on 127.0.0.1:5568), so the BK copy needs no change. Its 3D View is
   black unless QLC+ runs on the NVIDIA GPU with OpenGL: per-app `GpuPreference=2;` under
   `HKCU\Software\Microsoft\DirectX\UserGpuPreferences` and `QSG_RHI_BACKEND=opengl` (user env).
