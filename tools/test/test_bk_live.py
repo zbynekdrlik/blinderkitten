@@ -101,3 +101,9 @@ def test_a_wrong_name_changes_nothing(monkeypatch):
     with pytest.raises(bk_live.LiveError):
         a.run(bk_live.Show(Client()), a)
     assert set(calls) == {"organic_browse"}
+
+
+def test_go_with_a_fade_needs_a_cue():
+    a = bk_live.parser().parse_args(["go", "farby", "--fade", "2"])
+    with pytest.raises(bk_live.LiveError):
+        a.run(bk_live.Show(None), a)

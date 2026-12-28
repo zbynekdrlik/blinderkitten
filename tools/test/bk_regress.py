@@ -58,7 +58,8 @@ phase checks that effects follow the tap-tempo beat (#31): two effects are tappe
 glide taps the tempo while two effects of 4 beats per cycle run: neither may jump or restart, and
 one cycle later both must stand on the tapped beat, the first tap being beat 1 (#36).
 
-live runs every editing command of tools/bk_live.py on the running BK and reads the saved show back (#26).
+live runs every editing command of tools/bk_live.py on the running BK and reads the saved show back (#26),
+and starts cues with a given fade over bk-patch/0009, watching the DMX on the way (#49).
 
 midi-quit closes BK while pads of a virtual MIDI controller are pressed; BK must exit with code 0
 (#30: the MIDI thread used panels that the close had already deleted).
@@ -259,6 +260,25 @@ def darker(reference, frames, tol=10):
                 key = (port, i + 1)
                 out[key] = (ref, min(v, out.get(key, (ref, 255))[1]))
     return out
+
+
+def crossfade(before, frames, after):
+    """How DMX went from one standing state to another. frames = [(time, {universe: levels})] ->
+    (time of the first change, time of the last one, channels that left the way between the two)"""
+    first = last = None
+    astray = set()
+    for t, state in frames:
+        for u, levels in state.items():
+            a, b = before.get(u), after.get(u)
+            if a is None or b is None:
+                continue
+            if levels != a and first is None:
+                first = t
+            if levels != b:
+                last = t
+            astray |= {(u, i + 1) for i, (x, y, z) in enumerate(zip(a, levels, b))
+                       if not min(x, z) - 1 <= y <= max(x, z) + 1}
+    return first, last, sorted(astray)
 
 
 def add_go_tasks(show, cuelist_id, ranges):
@@ -1232,6 +1252,70 @@ def kelvin_names(client):
             raise SystemExit(f"the command is called {name!r} with the value {got}, expected ...{want} with 0.51")
 
 
+def scene_change(client, socks):
+    """bk_go_cue takes the given fade, not the cue's own, and goes straight to the new colour; bk_cues tells
+    our GO from another one (#49)."""
+    def state():
+        return {p: dmx for p, _, dmx in collect(socks, 1.0)}
+
+    def scene(number, **colour):
+        return {"type": "Cue", "niceName": f"scene {number}", "parameters": [
+            {"controlAddress": "/id", "value": float(number)},
+            {"controlAddress": "/cueText", "value": f"scene-0{number}"}], "containers": {"commands": {"items": [
+                {"type": "Command", "containers": {
+                    "selections": {"items": [{"type": "BaseItem", "parameters": [
+                        {"controlAddress": "/targetType", "value": "Group"}, {"controlAddress": "/id", "value": 21}]}]},
+                    "values": {"items": [{"type": "BaseItem", "parameters": [
+                        {"controlAddress": "/channelType", "value": f"/color/channelTypes/{c}"},
+                        {"controlAddress": "/value", "value": v}]} for c, v in colour.items()]}}}]}}}
+
+    cuelist = create(client, find(client, "Cuelist", address="/cuelist")["handle"], "", "")
+    set_param(client, cuelist, "ID", 902)
+    cues = children(client, cuelist)["Cues"]["handle"]
+    m = client.call("organic_inspect", {"handle": cues})
+    client.call("bk_configure", {"handle": cues, "revision": m["revision"], "data": {
+        "items": [scene(1, red=1.0, green=0.0, blue=0.4), scene(2, red=0.0, green=1.0, blue=0.4)]}})
+    if client.call("bk_cues", {"cuelist": 902})["cue"] is not None:
+        raise SystemExit("bk_cues: a cue runs before any GO")
+    client.call("bk_go_cue", {"cuelist": 902, "cue": 1, "fade": 0})
+    wait_stable(socks)
+    before, frames, start = state(), [], time.time()
+    ours = client.call("bk_go_cue", {"cuelist": 902, "cue": 2, "fade": 2})
+    while time.time() - start < 3.5:
+        frames.append((time.time() - start, {p: dmx for p, _, dmx in collect(socks, 0.02)}))
+    after = state()
+    first, last, astray = crossfade(before, frames, after)
+    print(f"  bk_go_cue with 2 s: the light moved from {first} to {last} s, astray {astray[:8]}", flush=True)
+    if first is None or first > 0.5 or not 1.6 < last - first < 2.4 or astray:
+        raise SystemExit("bk_go_cue must go from one scene straight to the next in the given time")
+    now = client.call("bk_cues", {"cuelist": 902, "content": True})
+    if (now["cue"], now["goAt"], now["on"]) != (2, ours["goAt"], True) or not 3 < now["goAgo"] < 60:
+        raise SystemExit(f"bk_cues: {now['cue']} {now['goAt']} {now['goAgo']} after the GO {ours}")
+    if [c["text"] for c in now["cues"]] != ["scene-01", "scene-02"] or "commands" not in now["cues"][0]["data"]["containers"]:
+        raise SystemExit("bk_cues: the cues do not carry their text and content")
+    by_hand = children(client, children(client, cues)["scene 2"]["handle"])["Actions"]["handle"]
+    client.call("organic_trigger", {"handle": children(client, by_hand)["GO"]["handle"]})
+    if client.call("bk_cues", {"cuelist": 902})["goAt"] == ours["goAt"]:
+        raise SystemExit("bk_cues: a GO by hand looks like ours")
+    for wrong in ({"cuelist": 902, "cue": 3, "fade": 1}, {"cuelist": 999, "cue": 1, "fade": 1},
+                  {"cuelist": 902, "cue": 1, "fade": -1}):
+        try:
+            client.call("bk_go_cue", wrong)
+        except bk_mcp_error():
+            continue
+        raise SystemExit(f"bk_go_cue took {wrong}")
+    client.call("organic_trigger", {"handle": children(client, cuelist)["OFF"]["handle"]})
+    time.sleep(1.0)
+    left = client.call("bk_cues", {"cuelist": 902})
+    if left["on"] or left["cue"] is not None:
+        raise SystemExit(f"bk_cues after OFF: {left}")
+
+
+def bk_mcp_error():
+    import bk_mcp
+    return bk_mcp.McpError
+
+
 def live_check(exe, show):
     """Every editing command of tools/bk_live.py on the running BK, read back from the saved show (#26)."""
     sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
@@ -1295,6 +1379,7 @@ def live_check(exe, show):
         time.sleep(1.0)
 
         kelvin_names(client)
+        scene_change(client, socks)
         run("find", "ci live")
         run("dmx", 5, "1", "13-18")
         run("dmx", 77, "1", code=1)
@@ -1302,6 +1387,8 @@ def live_check(exe, show):
         run("go", "ci live")
         if not children(client, cuelist)["is On"]["value"]:
             raise SystemExit("bk_live go: the cuelist is not on")
+        run("go", "ci live", "prva", "--fade", 0.5)
+        run("go", "ci live", "--fade", 0.5, code=1)  # a fade without a cue
         run("show", "cue", "ci live", "druha")
         run("colour", "ci live", "druha", 1, "1,0,0.5")
         run("colour", "ci live", "prva", 1, "#ff0000", "--to", "#0000ff", "--go")

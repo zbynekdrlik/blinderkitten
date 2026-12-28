@@ -307,13 +307,20 @@ def start_stop(show, a):
 
 
 def go(show, a):
+    if a.cue is None and a.fade is not None:
+        raise LiveError("--fade needs a cue")
     if a.cue is None:
         cuelist = show.get("cuelist", a.cuelist)
         print(cuelist["name"])
         show.trigger(cuelist["handle"], "GO")
     else:
         cuelist, cue = show.cue(a.cuelist, a.cue)
-        show.trigger(show.child(cue["handle"], "Actions")["handle"], "GO")
+        if a.fade is None:
+            show.trigger(show.child(cue["handle"], "Actions")["handle"], "GO")
+        else:
+            show.client.call("bk_go_cue", {"cuelist": show.values(cuelist["handle"])["ID"],
+                                           "cue": show.values(cue["handle"])["ID"], "fade": a.fade})
+            print(f"  GO in {a.fade:g} s")
     time.sleep(0.3)
     print(f"  is On: {show.values(cuelist['handle'])['is On']}")
 
@@ -487,7 +494,8 @@ def parser():
     add("set", set_parameter, ("kind", kinds), ("name", {}), ("parameter", {}), ("value", {}))
     add("start", start_stop, ("kind", movers), ("name", {}))
     add("stop", start_stop, ("kind", movers), ("name", {}))
-    add("go", go, ("cuelist", {}), ("cue", {"nargs": "?"}))
+    add("go", go, ("cuelist", {}), ("cue", {"nargs": "?"}),
+        ("--fade", {"type": float, "help": "seconds instead of the fade of the cue"}))
     add("off", off, ("cuelist", {}))
     add("size", size, ("kind", movers), ("name", {}), ("size", {"type": float}))
     add("autostart", autostart, ("kind", {"choices": ["effect", "stamp", "cuelist"]}), ("name", {}),

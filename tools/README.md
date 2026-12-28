@@ -43,6 +43,7 @@ python bk_live.py find pastor
 python bk_live.py show cue farby "fialova"
 python bk_live.py colour farby "fialova" 1 "0.55,0,1" --go
 python bk_live.py fade effect "led dychanie" 1 1.5
+python bk_live.py go farby "fialova" --fade 3
 python bk_live.py dmx 1 13-18
 python bk_live.py save fialova
 ```
@@ -96,6 +97,21 @@ not lux. The panels have no known kelvin. Example answers: `tools/test/bk_lights
 It gets the packets of `viz1`..`viz4` (127.0.0.1:5568), and Windows gives them only to the first listener.
 Before opening the Unreal viewer: `schtasks /end /tn "BK lights API"`. The task starts again within a minute and gets the packets back when the viewer closes.
 The QLC+ launcher on the desktop does that itself. While a viewer is open the answer is `live: false`.
+
+## `bk_scenes.py`: wall-songs starts the colour scenes (#49)
+
+Runs on songs-snv as the scheduled task `BK scenes API` (`tools/install_bk_scenes.ps1`), only for programs on
+the same computer. Needs the BlinderKitten build with `bk-patch/0009`.
+
+```
+GET  http://127.0.0.1:42011/api/scenes  {"scenes": [{"id": "scene-03", "name": "...", "base": [0, 1, 0], "effect": [0, 1, 0.8]}]}
+GET  http://127.0.0.1:42011/api/scene   {"id": "scene-03", "name": "...", "by": "wall-songs", "since": "...", "enabled": true}
+POST http://127.0.0.1:42011/api/scene   {"id": "scene-03", "fade_s": 2.5}  ->  {"taken": true}
+```
+
+`taken` is false with a `reason`: `off` (the operators locked it with the button "Farby iba rucne", cuelist 13),
+`unknown scene`, `blinderkitten not ready`. A GET answers 503 while BlinderKitten is not ready. POST needs no more
+than the two fields; `fade_s` is 0 to 10. A new scene is offered once its cue has a free `scene-NN` in "Cue text".
 
 ## Tests
 
