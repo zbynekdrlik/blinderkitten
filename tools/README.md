@@ -64,6 +64,39 @@ CI runs every command on a real BlinderKitten (`bk_regress.py live`).
    `roundtrip.py TEST_before.olga TEST.olga`. It lists every parameter
    BlinderKitten did not keep.
 
+## `bk_lights.py`: what the lights do, for other programs (#45)
+
+Runs on songs-snv as the scheduled task `BK lights API` (`tools/install_bk_lights.ps1`) and answers on the
+venue's network, read only:
+
+```
+GET http://<songs-snv>:42010/api/lights
+```
+
+One entry per zone: `pastor`, `worship`, `backlight`, `background_bars`, `background_pars`, `beams`, `haze`.
+
+| Field | Meaning |
+|---|---|
+| `live` | false = BlinderKitten sends nothing (closed); every other field is then null |
+| `strength` | 0..1, dimmer x brightest colour, mean of the zone's lights, right now |
+| `strength_avg` | mean of the last 2 s; use it while `flashing` |
+| `colour` | red, green, blue, the brightest = 1; null when dark or for a light without colours |
+| `mix` | the raw red, green, blue, white, amber, uv levels, 0..1 |
+| `kelvin` | only for the white spots; null when dark |
+| `flashing` | a strobe, a chase or another effect with at least about one beat a second |
+| `since`, `steady_s` | since when strength and colour stand (within 2 %); a running fade keeps it at 0 |
+| `lights` | strength of every single light |
+
+`problem` says why there is no value. It can also stand beside good values: then the last save of the show could not be
+read and the zones are those from before it.
+
+It says what is sent to the lights, not whether a lamp is broken or unplugged. `strength` is the DMX level,
+not lux. The panels have no known kelvin. Example answers: `tools/test/bk_lights_samples.json`.
+
+It gets the packets of `viz1`..`viz4` (127.0.0.1:5568), and Windows gives them only to the first listener.
+Before opening the Unreal viewer: `schtasks /end /tn "BK lights API"`. The task starts again within a minute and gets the packets back when the viewer closes.
+The QLC+ launcher on the desktop does that itself. While a viewer is open the answer is `live: false`.
+
 ## Tests
 
 `python3 -m pytest tools/test/test_bk_claude_fx.py` checks the generator on a

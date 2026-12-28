@@ -1,0 +1,367 @@
+diff --git a/Source/Definitions/ChannelFamily/ChannelType/ChannelValueParameter.h b/Source/Definitions/ChannelFamily/ChannelType/ChannelValueParameter.h
+new file mode 100644
+index 0000000..75cd998
+--- /dev/null
++++ b/Source/Definitions/ChannelFamily/ChannelType/ChannelValueParameter.h
+@@ -0,0 +1,102 @@
++#pragma once
++#include "JuceHeader.h"
++#include "ChannelType.h"
++#include "KelvinScale.h"
++#include "Definitions/FixtureType/FixtureTypeManager.h"
++
++// The scale of a channel type, from the "Physical range" of the fixture types that use it. Fixture types
++// that disagree give none: a value is then shown as before.
++inline KelvinScale kelvinScaleOf(ChannelType* type)
++{
++	KelvinScale scale;
++	if (type == nullptr || FixtureTypeManager::getInstanceWithoutCreating() == nullptr) return scale;
++	for (FixtureType* ft : FixtureTypeManager::getInstance()->items)
++	{
++		for (FixtureTypeChannel* c : ft->chansManager.items)
++		{
++			if (c->multiLogicalMode->boolValue() || c->channelType->targetContainer.get() != type) continue;
++			const Point<float> range = c->physicalRange->getPoint();
++			KelvinScale s;
++			s.from = range.x;
++			s.to = range.y;
++			if (!s.isValid()) continue;
++			if (scale.isValid() && !(scale == s)) return KelvinScale();
++			scale = s;
++		}
++	}
++	return scale;
++}
++
++// A value 0..1 of the channel type chosen in `channelType`.
++class ChannelValueParameter :
++	public FloatParameter
++{
++public:
++	ChannelValueParameter(const String& name, const String& description, TargetParameter* type) :
++		FloatParameter(name, description, 0, 0, 1),
++		channelType(type)
++	{
++	}
++
++	TargetParameter* channelType = nullptr;
++
++	KelvinScale getScale() const { return kelvinScaleOf(dynamic_cast<ChannelType*>(channelType->targetContainer.get())); }
++
++	class Slider :
++		public FloatSliderUI
++	{
++	public:
++		Slider(Array<Parameter*> parameters) : FloatSliderUI(parameters) {}
++
++		KelvinScale getScale() const
++		{
++			auto* p = dynamic_cast<ChannelValueParameter*>(parameter.get());
++			return p != nullptr ? p->getScale() : KelvinScale();
++		}
++
++		String getValueText() const override
++		{
++			const KelvinScale scale = getScale();
++			return scale.isValid() ? String(scale.kelvin(parameter->doubleValue())) + " K" : FloatSliderUI::getValueText();
++		}
++
++		Component* getEditValueComponent() override
++		{
++			const KelvinScale scale = getScale();
++			return scale.isValid() ? new KelvinCallout(parameter, this, scale) : FloatSliderUI::getEditValueComponent();
++		}
++	};
++
++	class KelvinCallout :
++		public ParameterUI::ValueEditCalloutComponent
++	{
++	public:
++		KelvinCallout(WeakReference<Parameter> param, ParameterUI* paramUI, KelvinScale s) :
++			ParameterUI::ValueEditCalloutComponent(param, paramUI),
++			scale(s)
++		{
++			if (!labels.isEmpty()) labels[0]->setText(String(scale.kelvin(p->doubleValue())) + " K", dontSendNotification);
++		}
++
++		KelvinScale scale;
++
++		void labelTextChanged(Label* l) override
++		{
++			if (p.wasObjectDeleted() || p == nullptr) return;
++			double value = 0;
++			if (scale.typed(l->getText().toStdString(), 1, value)) p->setUndoableValueForSelected(p->getValue(), value);
++		}
++	};
++
++	FloatSliderUI* createValueSlider(Array<Parameter*> parameters = {})
++	{
++		if (parameters.isEmpty()) parameters = { this };
++		return new Slider(parameters);
++	}
++
++	ControllableUI* createDefaultUI(Array<Controllable*> controllables) override
++	{
++		if (customUI != NONE && customUI != SLIDER) return FloatParameter::createDefaultUI(controllables);
++		return createValueSlider(Inspectable::getArrayAs<Controllable, Parameter>(controllables));
++	}
++};
+diff --git a/Source/Definitions/ChannelFamily/ChannelType/KelvinScale.h b/Source/Definitions/ChannelFamily/ChannelType/KelvinScale.h
+new file mode 100644
+index 0000000..5685394
+--- /dev/null
++++ b/Source/Definitions/ChannelFamily/ChannelType/KelvinScale.h
+@@ -0,0 +1,49 @@
++#pragma once
++#include <string>
++
++// A channel whose physical range is given in kelvin (both ends 1000 or more, e.g. a CTC channel of a white
++// spot) shows its value in kelvin and takes a typed one. The value itself stays 0..1. (#46)
++struct KelvinScale
++{
++	double from = 0; // kelvin at value 0
++	double to = 0;   // kelvin at value 1
++
++	bool isValid() const { return from >= 1000 && to >= 1000 && from != to; }
++	bool operator==(const KelvinScale& o) const { return from == o.from && to == o.to; }
++
++	// rounded to 10 K: one DMX step is about 20 K
++	int kelvin(double value) const { return (int)((from + value * (to - from)) / 10 + 0.5) * 10; }
++
++	double value(double kelvin) const
++	{
++		const double v = (kelvin - from) / (to - from);
++		return v < 0 ? 0 : (v > 1 ? 1 : v);
++	}
++
++	// A typed text for a control that ends at `max`: "5290", "5 290 K" is kelvin, "0,5" a plain value.
++	// Anything else ("500", "5.290", "1/2") gives false: a slip must not jump the light to its end.
++	bool typed(const std::string& text, double max, double& result) const
++	{
++		double number = 0, step = 0;
++		bool digits = false, end = false;
++		int decimals = 0;
++		for (unsigned char c : text)
++		{
++			if (c == ' ' || c == 0xC2 || c == 0xA0) continue; // also the no-break space
++			if (end) return false;
++			if (c >= '0' && c <= '9')
++			{
++				digits = true;
++				if (step == 0) number = number * 10 + (c - '0');
++				else { number += (c - '0') * step; step /= 10; decimals++; }
++			}
++			else if ((c == '.' || c == ',') && step == 0) step = 0.1;
++			else if (c == 'K' || c == 'k' || c == '%') end = true;
++			else return false;
++		}
++		if (!digits || (number > max && number < 1000)) return false;
++		if (decimals == 3 && max > 1) return false; // "5.290" in % is meant as 5290 K
++		result = number >= 1000 ? value(number) * max : number;
++		return true;
++	}
++};
+diff --git a/Source/Definitions/Command/Command.cpp b/Source/Definitions/Command/Command.cpp
+index 69343fd..9c5398b 100644
+--- a/Source/Definitions/Command/Command.cpp
++++ b/Source/Definitions/Command/Command.cpp
+@@ -25,6 +25,7 @@
+ #include "Definitions/Preset/Preset.h"
+ #include "Definitions/Fixture/Fixture.h"
+ #include "Definitions/Group/Group.h"
++#include "Definitions/ChannelFamily/ChannelType/ChannelValueParameter.h"
+ #include "Common/ShowAsync.h"
+ 
+ struct CommandTimingParameters {
+@@ -826,7 +827,7 @@ StringArray Command::getCommandAsTexts(bool useNames) {
+ 				userCanPressValue = true;
+ 				currentUserTarget = v->valueFrom;
+ 				userCanPressValueType = true;
+-				words.add(formatValue(v->valueFrom->value));
++				words.add(formatValue(v->valueFrom->value, c));
+ 				lastTarget = "valueRawFrom";
+ 				userCanPressTimingType = true;
+ 				userCanPressThru = true;
+@@ -837,7 +838,7 @@ StringArray Command::getCommandAsTexts(bool useNames) {
+ 					//lastTarget = "valueRawThru";
+ 					userCantPress();
+ 					currentUserTarget = v->valueFrom;
+-					words.add(formatValue(v->valueTo->value));
++					words.add(formatValue(v->valueTo->value, c));
+ 					lastTarget = "valueRawTo";
+ 					userCanPressValue = true;
+ 					userCanPressValueType = true;
+@@ -969,7 +970,9 @@ void Command::userCantPress() {
+ 	userCanHaveAnotherCommand = false;
+ }
+ 
+-String Command::formatValue(float v) {
++String Command::formatValue(float v, ChannelType* type) {
++	const KelvinScale scale = kelvinScaleOf(type);
++	if (scale.isValid()) return String(scale.kelvin(v)) + "K";
+ 	return String(round(v*1000)/1000.);
+ }
+ 
+diff --git a/Source/Definitions/Command/Command.h b/Source/Definitions/Command/Command.h
+index f82c0bc..a7cac70 100644
+--- a/Source/Definitions/Command/Command.h
++++ b/Source/Definitions/Command/Command.h
+@@ -69,7 +69,7 @@ public:
+     String getUserName(String type, int id);
+     //Trigger* viewCommandBtn;
+     Trigger* explodeSelectionBtn;
+-    String formatValue(float f);
++    String formatValue(float f, ChannelType* type = nullptr);
+ 
+     bool userCanPressPlusOrMinus = true;
+     bool userCanPressSelectionType = true;
+diff --git a/Source/Definitions/Command/CommandValue.cpp b/Source/Definitions/Command/CommandValue.cpp
+index ba62675..61e6b51 100644
+--- a/Source/Definitions/Command/CommandValue.cpp
++++ b/Source/Definitions/Command/CommandValue.cpp
+@@ -11,6 +11,7 @@
+ #include "CommandValue.h"
+ #include "../ChannelFamily/ChannelFamilyManager.h"
+ #include "Brain.h"
++#include "Definitions/ChannelFamily/ChannelType/ChannelValueParameter.h"
+ 
+ CommandValue::CommandValue(var params) :
+     BaseItem(params.getProperty("name", "Value")),
+@@ -29,12 +30,14 @@ CommandValue::CommandValue(var params) :
+     channelType->typesFilter.add("ChannelType");
+ 
+     // release = addBoolParameter("Release value", "release tracked values", false);
+-    valueFrom = addFloatParameter("Value", "Value of the first element", 0, 0, 1);
++    valueFrom = new ChannelValueParameter("Value", "Value of the first element", channelType);
++    addParameter(valueFrom);
+     presetIdFrom = addIntParameter("ID From", "ID of the preset for the first element", 0, 0);
+ 
+     thru = addBoolParameter("Thru", "Do you want to apply to multiple elements ?", false);
+ 
+-    valueTo = addFloatParameter("Value To", "Value of the last element", 0, 0, 1);
++    valueTo = new ChannelValueParameter("Value To", "Value of the last element", channelType);
++    addParameter(valueTo);
+     presetIdTo = addIntParameter("ID To", "ID of the preset for the last element", 0, 0);
+ 
+     symmetry = addBoolParameter("Symmetry", "Apply value with symmetry ?", false);
+diff --git a/Source/Definitions/Preset/PresetValue.cpp b/Source/Definitions/Preset/PresetValue.cpp
+index 4d80c94..7e6f53e 100644
+--- a/Source/Definitions/Preset/PresetValue.cpp
++++ b/Source/Definitions/Preset/PresetValue.cpp
+@@ -10,6 +10,7 @@
+ 
+ #include "PresetValue.h"
+ #include "../ChannelFamily/ChannelFamilyManager.h"
++#include "Definitions/ChannelFamily/ChannelType/ChannelValueParameter.h"
+ 
+ PresetValue::PresetValue(var params) :
+     BaseItem(params.getProperty("name", "Value")),
+@@ -23,7 +24,8 @@ PresetValue::PresetValue(var params) :
+     param ->typesFilter.add("ChannelType");
+     canBeDisabled = false;
+ 
+-    paramValue = addFloatParameter("Value", "Value of this channel",0,0,1);
++    paramValue = new ChannelValueParameter("Value", "Value of this channel", param);
++    addParameter(paramValue);
+ };
+ 
+ PresetValue::~PresetValue()
+diff --git a/Source/UI/Encoders.cpp b/Source/UI/Encoders.cpp
+index dea23f5..ee94929 100644
+--- a/Source/UI/Encoders.cpp
++++ b/Source/UI/Encoders.cpp
+@@ -15,6 +15,7 @@
+ #include "Definitions/Programmer/Programmer.h"
+ #include "Definitions/Command/Command.h"
+ #include "Definitions/ChannelFamily/ChannelFamilyManager.h"
++#include "Definitions/ChannelFamily/ChannelType/ChannelValueParameter.h"
+ #include "UI/BKColorPicker.h"
+ 
+ //==============================================================================
+@@ -456,6 +457,7 @@ void Encoders::updateEncoders() {
+             encodersParam[i]->setValue(0);
+             UserInputManager::getInstance()->feedback("/encoder/" + String(i + 1), 0, "");
+         }
++        updateEncoderText(i);
+         //labels[i]->repaint();
+     }
+     //repaint();
+@@ -517,6 +519,30 @@ void Encoders::updateChannels()
+     });
+ }
+ 
++// kelvin instead of 0-1, % or 255 for a channel with a kelvin range (#46); a typed value from 1000 up is kelvin
++void Encoders::updateEncoderText(int index)
++{
++    const MessageManagerLock mmLock; // a mapping can come from another thread
++    Slider* s = encoders[index];
++    const int channelId = index + encodersOffset;
++    const KelvinScale scale = mode < 2 && channelId < channels.size() ? kelvinScaleOf(channels[channelId]) : KelvinScale();
++    if (scale.isValid()) {
++        const double max = encoderRange == 1 ? 100 : (encoderRange == 2 ? 255 : 1);
++        s->textFromValueFunction = [scale, max](double v) { return String(scale.kelvin(v / max)) + " K"; };
++        s->valueFromTextFunction = [scale, max, s](const String& text) {
++            double value = s->getValue();
++            scale.typed(text.toStdString(), max, value);
++            return value;
++        };
++    }
++    else {
++        if (s->textFromValueFunction == nullptr) return;
++        s->textFromValueFunction = nullptr;
++        s->valueFromTextFunction = nullptr;
++    }
++    s->updateText();
++}
++
+ void Encoders::updateEncodersValues() {
+     transmitOrganicToEncoder = false;
+     const MessageManagerLock mmLock;
+diff --git a/Source/UI/Encoders.h b/Source/UI/Encoders.h
+index 673c3b3..a2b5bc1 100644
+--- a/Source/UI/Encoders.h
++++ b/Source/UI/Encoders.h
+@@ -95,6 +95,7 @@ public:
+     void updateBlindButton();
+     void updateRangeButton();
+     void updateEncodersValues();
++    void updateEncoderText(int index);
+     void updateCommandLine();
+     void mouseDoubleClick(const MouseEvent &e);
+     void mouseUp(const MouseEvent &e);
+diff --git a/Source/UI/EncodersMult/EncodersMultCmd.cpp b/Source/UI/EncodersMult/EncodersMultCmd.cpp
+index a25d342..d8b6ed5 100644
+--- a/Source/UI/EncodersMult/EncodersMultCmd.cpp
++++ b/Source/UI/EncodersMult/EncodersMultCmd.cpp
+@@ -14,7 +14,13 @@
+ #include "EncodersMult.h"
+ #include "UI/Encoders.h"
+ #include "Definitions/Command/Command.h"
++#include "Definitions/ChannelFamily/ChannelType/ChannelValueParameter.h"
+ 
++static FloatSliderUI* createValueSlider(FloatParameter* p)
++{
++    auto* value = dynamic_cast<ChannelValueParameter*>(p);
++    return value != nullptr ? value->createValueSlider() : p->createSlider();
++}
+ 
+ EncodersMultCmd::EncodersMultCmd(EncodersMult* v, Command* c)
+ {
+@@ -74,7 +80,7 @@ void EncodersMultCmd::commandContentChanged()
+                 ChannelType* ct = dynamic_cast<ChannelType*>(cv->channelType->targetContainer.get());
+                 if (ct != nullptr) {
+                     channels.add(ct);
+-                    FloatSliderUI* f = cv->valueFrom->createSlider();
++                    FloatSliderUI* f = createValueSlider(cv->valueFrom);
+                     encoders.add(f);
+                     f->orientation = FloatSliderUI::VERTICAL;
+                     f->customLabel = ct->niceName;
+@@ -83,7 +89,7 @@ void EncodersMultCmd::commandContentChanged()
+                     f->customFGColor = Colour(168,127,16);
+                     addAndMakeVisible(f);
+                     if (cv->thru->getValue()) {
+-                        FloatSliderUI* fThru = cv->valueTo->createSlider();
++                        FloatSliderUI* fThru = createValueSlider(cv->valueTo);
+                         encoders.add(fThru);
+                         fThru->orientation = FloatSliderUI::VERTICAL;
+                         fThru->customLabel = ct->niceName+" thru";

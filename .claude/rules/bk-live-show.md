@@ -151,4 +151,9 @@ Cue 1 "DEFAULT svetlo modra" starts with BK.
   Drain the UDP sockets before measuring (old frames queue up); BK can send one step split over two frames.
 - A second launch of BlinderKitten.exe does not start a second BK: the running one reloads the show. That
   crashed BK and held the lights (#39: late messages, item members not set yet); fixed in the exe from 2026-12-23.
+- **BK lights API** (#45): the task of that name on songs-snv runs `C:\Users\newlevel\bk_lights\bk_lights.py` and takes
+  all packets of viz1..4 on 127.0.0.1:5568 (Windows gives them to the first listener only). Scripts read the DMX from
+  `http://127.0.0.1:42010/api/dmx/<universe>` (`bk_live.py dmx` does). Unreal needs the task ended first; the QLC+ launcher does it.
+  Update: `tools/install_bk_lights.ps1`. A renamed group (PARKY hore, PARKY dole, PARKY hlinik, LED BAR, Beam SNV, Hazer) or a
+  changed fixture of Pastor/Chvalici needs the ZONES in it changed.
 - **Old shows** with effect IDs 201-211 are in `Documents\BlinderKitten\stare` (owner 2026-12-22, #37). Open v5.

@@ -25,6 +25,7 @@ A cue edited while its cuelist runs keeps the old look until its GO: add --go.
 Exit 1 and nothing more is changed after the first error.
 """
 import argparse
+import json
 import os
 import re
 import shutil
@@ -33,6 +34,8 @@ import struct
 import sys
 import time
 import unicodedata
+import urllib.error
+import urllib.request
 
 import bk_mcp
 
@@ -45,6 +48,7 @@ COLOURS = ("red", "green", "blue", "white", "amber", "uv")
 SHOW = r"C:\Users\newlevel\Documents\BlinderKitten\NewLevelChurch_claude_v5.olga"
 BACKUPS = r"C:\Users\newlevel\claude_work"
 SACN_ADDR = ("127.0.0.1", 5568)
+LIGHTS_URL = "http://127.0.0.1:42010/api/dmx/{}"  # bk_lights.py; while it runs, only it gets the packets of SACN_ADDR
 
 
 class LiveError(Exception):
@@ -423,6 +427,15 @@ def reorder(show, a):
 
 def dmx(show, a):
     channels = parse_channels(a.channels)
+    try:
+        with urllib.request.urlopen(LIGHTS_URL.format(a.universe), timeout=3) as reply:
+            levels = json.load(reply)["levels"]
+        print({c: levels[c - 1] for c in channels})
+        return
+    except urllib.error.HTTPError as e:
+        raise LiveError(f"bk_lights gets no data of universe {a.universe} from BK") from e
+    except urllib.error.URLError as e:  # bk_lights does not run: listen here
+        print(f"  bk_lights does not answer ({e.reason}), listening on {SACN_ADDR[0]}:{SACN_ADDR[1]}", file=sys.stderr)
     with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
         s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         s.bind(SACN_ADDR)

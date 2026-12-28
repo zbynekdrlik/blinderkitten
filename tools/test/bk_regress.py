@@ -1189,6 +1189,49 @@ def features_check(exe, show):
         proc.wait()
 
 
+CTC = "/color/channelTypes/cTC"
+
+
+def kelvin_range(show):
+    """Give every colour temperature channel of the show the range of the SNV spots, 2680 to 7800 K (#46)."""
+    found = 0
+    for t in show["fixtureType"]["items"]:
+        for c in t["containers"]["channels"]["items"]:
+            ps = c.setdefault("parameters", [])
+            if any(p.get("controlAddress") == "/channelType" and p.get("value") == CTC for p in ps):
+                ps[:] = [p for p in ps if p.get("controlAddress") != "/physicalRange"]
+                ps.append({"value": [2680.0, 7800.0], "controlAddress": "/physicalRange"})
+                found += 1
+    if not found:
+        raise SystemExit("the test show has no colour temperature channel")
+
+
+def kelvin_names(client):
+    """A command says its colour temperature in kelvin and everything else as before; the value stays 0..1 (#46)."""
+    cuelist = create(client, find(client, "Cuelist", address="/cuelist")["handle"], "", "")
+    set_param(client, cuelist, "ID", 901)
+    cues = children(client, cuelist)["Cues"]["handle"]
+    data = {"items": [{"type": "Cue", "niceName": "biela", "containers": {"commands": {"items": [
+        {"type": "Command", "niceName": "CI command", "containers": {
+            "selections": {"items": [{"type": "BaseItem", "parameters": [{"controlAddress": "/id", "value": 2}]}]},
+            "values": {"items": [{"type": "BaseItem", "niceName": "CI value", "parameters": [
+                {"controlAddress": "/channelType", "value": channel}]}]}}} for channel in (CTC, "/color/channelTypes/red")]}}}]}
+    m = client.call("organic_inspect", {"handle": cues})
+    client.call("bk_configure", {"handle": cues, "revision": m["revision"], "data": data})
+    cue = children(client, cues)["biela"]["handle"]
+    for i, want in enumerate((" 5290K", " 0.51")):
+        commands = children(client, cue)["Commands"]["handle"]
+        command = list(children(client, commands).values())[i]["handle"]
+        value = next(iter(children(client, children(client, command)["Values"]["handle"]).values()))["handle"]
+        set_param(client, value, "Value", 0.51)
+        time.sleep(0.5)
+        name = list(children(client, commands))[i]
+        got = children(client, value)["Value"]["value"]
+        print(f"  command {name!r}, value {got}", flush=True)
+        if not name.endswith(want) or abs(got - 0.51) > 1e-6:
+            raise SystemExit(f"the command is called {name!r} with the value {got}, expected ...{want} with 0.51")
+
+
 def live_check(exe, show):
     """Every editing command of tools/bk_live.py on the running BK, read back from the saved show (#26)."""
     sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
@@ -1198,6 +1241,7 @@ def live_check(exe, show):
     live_show = os.path.join(here, "show_live.olga")
     with open(show, encoding="utf-8") as f:
         doc = json.load(f)
+    kelvin_range(doc)
     with open(live_show, "w", encoding="utf-8") as f:
         json.dump(doc, f, ensure_ascii=False)
     socks = open_sockets()
@@ -1250,6 +1294,7 @@ def live_check(exe, show):
             set_param(client, children(client, itf)["sACN"]["handle"], name, value)
         time.sleep(1.0)
 
+        kelvin_names(client)
         run("find", "ci live")
         run("dmx", 5, "1", "13-18")
         run("dmx", 77, "1", code=1)
