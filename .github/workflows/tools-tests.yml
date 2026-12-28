@@ -1,0 +1,19 @@
+# Unit tests of the Python tools. The build of BlinderKitten itself is bk-build.yml.
+name: Tools tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  pytest:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - run: python -m pip install --quiet pytest
+      - run: python -m pytest -q tools/test/test_*.py

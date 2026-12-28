@@ -1,0 +1,818 @@
+{
+ "sermon": {
+  "version": "1.0.0",
+  "now": "2026-12-27T17:00:03.975+00:00",
+  "live": true,
+  "show": "NewLevelChurch_claude_v5.olga",
+  "problem": null,
+  "zones": {
+   "pastor": {
+    "name": "Pastor",
+    "live": true,
+    "strength": 1.0,
+    "strength_avg": 1.0,
+    "colour": null,
+    "kelvin": 5290,
+    "mix": {},
+    "flashing": false,
+    "since": "2026-12-27T17:00:00.000+00:00",
+    "steady_s": 4.0,
+    "lights": {
+     "Spot 2": 1.0,
+     "PLL-panel 2": 1.0
+    }
+   },
+   "worship": {
+    "name": "Chvaly",
+    "live": true,
+    "strength": 0.0,
+    "strength_avg": 0.0,
+    "colour": null,
+    "kelvin": null,
+    "mix": {},
+    "flashing": false,
+    "since": "2026-12-27T17:00:00.000+00:00",
+    "steady_s": 4.0,
+    "lights": {
+     "Spot 1": 0.0,
+     "Spot 3": 0.0,
+     "Spot 4": 0.0,
+     "PLL-panel 1": 0.0
+    }
+   },
+   "backlight": {
+    "name": "Zadne svetlo",
+    "live": true,
+    "strength": 0.878,
+    "strength_avg": 0.878,
+    "colour": [
+     1.0,
+     0.846,
+     0.588
+    ],
+    "kelvin": null,
+    "mix": {
+     "red": 0.617,
+     "green": 0.386,
+     "blue": 0.0,
+     "white": 0.878
+    },
+    "flashing": false,
+    "since": "2026-12-27T17:00:00.000+00:00",
+    "steady_s": 4.0,
+    "lights": {
+     "PAR 5": 0.878
+    }
+   },
+   "background_bars": {
+    "name": "LED bary",
+    "live": true,
+    "strength": 1.0,
+    "strength_avg": 1.0,
+    "colour": [
+     0.0,
+     0.157,
+     1.0
+    ],
+    "kelvin": null,
+    "mix": {
+     "red": 0.0,
+     "green": 0.157,
+     "blue": 1.0,
+     "white": 0.0,
+     "amber": 0.0,
+     "uv": 0.0
+    },
+    "flashing": false,
+    "since": "2026-12-27T17:00:00.000+00:00",
+    "steady_s": 4.0,
+    "lights": {
+     "LED BAR 1": 1.0
+    }
+   },
+   "background_pars": {
+    "name": "Parky v pozadi",
+    "live": true,
+    "strength": 0.878,
+    "strength_avg": 0.878,
+    "colour": [
+     0.0,
+     0.0,
+     1.0
+    ],
+    "kelvin": null,
+    "mix": {
+     "red": 0.0,
+     "green": 0.0,
+     "blue": 0.878,
+     "white": 0.0
+    },
+    "flashing": false,
+    "since": "2026-12-27T17:00:00.000+00:00",
+    "steady_s": 4.0,
+    "lights": {
+     "PAR 7": 0.878,
+     "PAR 11": 0.878
+    }
+   },
+   "beams": {
+    "name": "Beamy",
+    "live": true,
+    "strength": 0.0,
+    "strength_avg": 0.0,
+    "colour": null,
+    "kelvin": null,
+    "mix": {},
+    "flashing": false,
+    "since": "2026-12-27T17:00:00.000+00:00",
+    "steady_s": 4.0,
+    "lights": {
+     "Beam 1": 0.0
+    }
+   },
+   "haze": {
+    "name": "Dym",
+    "live": true,
+    "strength": 0.0,
+    "strength_avg": 0.0,
+    "colour": null,
+    "kelvin": null,
+    "mix": {},
+    "flashing": false,
+    "since": "2026-12-27T17:00:00.000+00:00",
+    "steady_s": 4.0,
+    "lights": {
+     "HAZER": 0.0
+    }
+   }
+  }
+ },
+ "sermon_pastor_light_fades_out": {
+  "version": "1.0.0",
+  "now": "2026-12-27T17:00:03.975+00:00",
+  "live": true,
+  "show": "NewLevelChurch_claude_v5.olga",
+  "problem": null,
+  "zones": {
+   "pastor": {
+    "name": "Pastor",
+    "live": true,
+    "strength": 0.22,
+    "strength_avg": 0.419,
+    "colour": null,
+    "kelvin": 5290,
+    "mix": {},
+    "flashing": false,
+    "since": "2026-12-27T17:00:03.975+00:00",
+    "steady_s": 0.0,
+    "lights": {
+     "Spot 2": 0.22,
+     "PLL-panel 2": 0.22
+    }
+   },
+   "worship": {
+    "name": "Chvaly",
+    "live": true,
+    "strength": 0.0,
+    "strength_avg": 0.0,
+    "colour": null,
+    "kelvin": null,
+    "mix": {},
+    "flashing": false,
+    "since": "2026-12-27T17:00:00.000+00:00",
+    "steady_s": 4.0,
+    "lights": {
+     "Spot 1": 0.0,
+     "Spot 3": 0.0,
+     "Spot 4": 0.0,
+     "PLL-panel 1": 0.0
+    }
+   },
+   "backlight": {
+    "name": "Zadne svetlo",
+    "live": true,
+    "strength": 0.878,
+    "strength_avg": 0.878,
+    "colour": [
+     1.0,
+     0.846,
+     0.588
+    ],
+    "kelvin": null,
+    "mix": {
+     "red": 0.617,
+     "green": 0.386,
+     "blue": 0.0,
+     "white": 0.878
+    },
+    "flashing": false,
+    "since": "2026-12-27T17:00:00.000+00:00",
+    "steady_s": 4.0,
+    "lights": {
+     "PAR 5": 0.878
+    }
+   },
+   "background_bars": {
+    "name": "LED bary",
+    "live": true,
+    "strength": 1.0,
+    "strength_avg": 1.0,
+    "colour": [
+     0.0,
+     0.157,
+     1.0
+    ],
+    "kelvin": null,
+    "mix": {
+     "red": 0.0,
+     "green": 0.157,
+     "blue": 1.0,
+     "white": 0.0,
+     "amber": 0.0,
+     "uv": 0.0
+    },
+    "flashing": false,
+    "since": "2026-12-27T17:00:00.000+00:00",
+    "steady_s": 4.0,
+    "lights": {
+     "LED BAR 1": 1.0
+    }
+   },
+   "background_pars": {
+    "name": "Parky v pozadi",
+    "live": true,
+    "strength": 0.878,
+    "strength_avg": 0.878,
+    "colour": [
+     0.0,
+     0.0,
+     1.0
+    ],
+    "kelvin": null,
+    "mix": {
+     "red": 0.0,
+     "green": 0.0,
+     "blue": 0.878,
+     "white": 0.0
+    },
+    "flashing": false,
+    "since": "2026-12-27T17:00:00.000+00:00",
+    "steady_s": 4.0,
+    "lights": {
+     "PAR 7": 0.878,
+     "PAR 11": 0.878
+    }
+   },
+   "beams": {
+    "name": "Beamy",
+    "live": true,
+    "strength": 0.0,
+    "strength_avg": 0.0,
+    "colour": null,
+    "kelvin": null,
+    "mix": {},
+    "flashing": false,
+    "since": "2026-12-27T17:00:00.000+00:00",
+    "steady_s": 4.0,
+    "lights": {
+     "Beam 1": 0.0
+    }
+   },
+   "haze": {
+    "name": "Dym",
+    "live": true,
+    "strength": 0.0,
+    "strength_avg": 0.0,
+    "colour": null,
+    "kelvin": null,
+    "mix": {},
+    "flashing": false,
+    "since": "2026-12-27T17:00:00.000+00:00",
+    "steady_s": 4.0,
+    "lights": {
+     "HAZER": 0.0
+    }
+   }
+  }
+ },
+ "worship": {
+  "version": "1.0.0",
+  "now": "2026-12-27T17:00:03.975+00:00",
+  "live": true,
+  "show": "NewLevelChurch_claude_v5.olga",
+  "problem": null,
+  "zones": {
+   "pastor": {
+    "name": "Pastor",
+    "live": true,
+    "strength": 0.0,
+    "strength_avg": 0.0,
+    "colour": null,
+    "kelvin": null,
+    "mix": {},
+    "flashing": false,
+    "since": "2026-12-27T17:00:00.000+00:00",
+    "steady_s": 4.0,
+    "lights": {
+     "Spot 2": 0.0,
+     "PLL-panel 2": 0.0
+    }
+   },
+   "worship": {
+    "name": "Chvaly",
+    "live": true,
+    "strength": 0.698,
+    "strength_avg": 0.698,
+    "colour": null,
+    "kelvin": 5290,
+    "mix": {},
+    "flashing": false,
+    "since": "2026-12-27T17:00:00.000+00:00",
+    "steady_s": 4.0,
+    "lights": {
+     "Spot 1": 0.698,
+     "Spot 3": 0.698,
+     "Spot 4": 0.698,
+     "PLL-panel 1": 0.698
+    }
+   },
+   "backlight": {
+    "name": "Zadne svetlo",
+    "live": true,
+    "strength": 0.0,
+    "strength_avg": 0.0,
+    "colour": null,
+    "kelvin": null,
+    "mix": {
+     "red": 0.0,
+     "green": 0.0,
+     "blue": 0.0,
+     "white": 0.0
+    },
+    "flashing": false,
+    "since": "2026-12-27T17:00:00.000+00:00",
+    "steady_s": 4.0,
+    "lights": {
+     "PAR 5": 0.0
+    }
+   },
+   "background_bars": {
+    "name": "LED bary",
+    "live": true,
+    "strength": 1.0,
+    "strength_avg": 1.0,
+    "colour": [
+     0.0,
+     0.157,
+     1.0
+    ],
+    "kelvin": null,
+    "mix": {
+     "red": 0.0,
+     "green": 0.157,
+     "blue": 1.0,
+     "white": 0.0,
+     "amber": 0.0,
+     "uv": 0.0
+    },
+    "flashing": false,
+    "since": "2026-12-27T17:00:00.000+00:00",
+    "steady_s": 4.0,
+    "lights": {
+     "LED BAR 1": 1.0
+    }
+   },
+   "background_pars": {
+    "name": "Parky v pozadi",
+    "live": true,
+    "strength": 0.878,
+    "strength_avg": 0.878,
+    "colour": [
+     1.0,
+     0.0,
+     0.353
+    ],
+    "kelvin": null,
+    "mix": {
+     "red": 0.878,
+     "green": 0.0,
+     "blue": 0.31,
+     "white": 0.0
+    },
+    "flashing": false,
+    "since": "2026-12-27T17:00:00.000+00:00",
+    "steady_s": 4.0,
+    "lights": {
+     "PAR 7": 0.878,
+     "PAR 11": 0.878
+    }
+   },
+   "beams": {
+    "name": "Beamy",
+    "live": true,
+    "strength": 0.784,
+    "strength_avg": 0.784,
+    "colour": null,
+    "kelvin": null,
+    "mix": {},
+    "flashing": false,
+    "since": "2026-12-27T17:00:00.000+00:00",
+    "steady_s": 4.0,
+    "lights": {
+     "Beam 1": 0.784
+    }
+   },
+   "haze": {
+    "name": "Dym",
+    "live": true,
+    "strength": 0.235,
+    "strength_avg": 0.235,
+    "colour": null,
+    "kelvin": null,
+    "mix": {},
+    "flashing": false,
+    "since": "2026-12-27T17:00:00.000+00:00",
+    "steady_s": 4.0,
+    "lights": {
+     "HAZER": 0.235
+    }
+   }
+  }
+ },
+ "worship_strobe": {
+  "version": "1.0.0",
+  "now": "2026-12-27T17:00:03.975+00:00",
+  "live": true,
+  "show": "NewLevelChurch_claude_v5.olga",
+  "problem": null,
+  "zones": {
+   "pastor": {
+    "name": "Pastor",
+    "live": true,
+    "strength": 0.0,
+    "strength_avg": 0.0,
+    "colour": null,
+    "kelvin": null,
+    "mix": {},
+    "flashing": false,
+    "since": "2026-12-27T17:00:00.000+00:00",
+    "steady_s": 4.0,
+    "lights": {
+     "Spot 2": 0.0,
+     "PLL-panel 2": 0.0
+    }
+   },
+   "worship": {
+    "name": "Chvaly",
+    "live": true,
+    "strength": 0.698,
+    "strength_avg": 0.698,
+    "colour": null,
+    "kelvin": 5290,
+    "mix": {},
+    "flashing": false,
+    "since": "2026-12-27T17:00:00.000+00:00",
+    "steady_s": 4.0,
+    "lights": {
+     "Spot 1": 0.698,
+     "Spot 3": 0.698,
+     "Spot 4": 0.698,
+     "PLL-panel 1": 0.698
+    }
+   },
+   "backlight": {
+    "name": "Zadne svetlo",
+    "live": true,
+    "strength": 0.0,
+    "strength_avg": 0.0,
+    "colour": null,
+    "kelvin": null,
+    "mix": {
+     "red": 0.0,
+     "green": 0.0,
+     "blue": 0.0,
+     "white": 0.0
+    },
+    "flashing": false,
+    "since": "2026-12-27T17:00:00.000+00:00",
+    "steady_s": 4.0,
+    "lights": {
+     "PAR 5": 0.0
+    }
+   },
+   "background_bars": {
+    "name": "LED bary",
+    "live": true,
+    "strength": 1.0,
+    "strength_avg": 1.0,
+    "colour": [
+     0.0,
+     0.157,
+     1.0
+    ],
+    "kelvin": null,
+    "mix": {
+     "red": 0.0,
+     "green": 0.157,
+     "blue": 1.0,
+     "white": 0.0,
+     "amber": 0.0,
+     "uv": 0.0
+    },
+    "flashing": false,
+    "since": "2026-12-27T17:00:00.000+00:00",
+    "steady_s": 4.0,
+    "lights": {
+     "LED BAR 1": 1.0
+    }
+   },
+   "background_pars": {
+    "name": "Parky v pozadi",
+    "live": true,
+    "strength": 0.0,
+    "strength_avg": 0.176,
+    "colour": null,
+    "kelvin": null,
+    "mix": {
+     "red": 0.0,
+     "green": 0.0,
+     "blue": 0.0,
+     "white": 0.0
+    },
+    "flashing": true,
+    "since": "2026-12-27T17:00:03.900+00:00",
+    "steady_s": 0.1,
+    "lights": {
+     "PAR 7": 0.0,
+     "PAR 11": 0.0
+    }
+   },
+   "beams": {
+    "name": "Beamy",
+    "live": true,
+    "strength": 0.0,
+    "strength_avg": 0.0,
+    "colour": null,
+    "kelvin": null,
+    "mix": {},
+    "flashing": false,
+    "since": "2026-12-27T17:00:00.000+00:00",
+    "steady_s": 4.0,
+    "lights": {
+     "Beam 1": 0.0
+    }
+   },
+   "haze": {
+    "name": "Dym",
+    "live": true,
+    "strength": 0.0,
+    "strength_avg": 0.0,
+    "colour": null,
+    "kelvin": null,
+    "mix": {},
+    "flashing": false,
+    "since": "2026-12-27T17:00:00.000+00:00",
+    "steady_s": 4.0,
+    "lights": {
+     "HAZER": 0.0
+    }
+   }
+  }
+ },
+ "all_off": {
+  "version": "1.0.0",
+  "now": "2026-12-27T17:00:03.975+00:00",
+  "live": true,
+  "show": "NewLevelChurch_claude_v5.olga",
+  "problem": null,
+  "zones": {
+   "pastor": {
+    "name": "Pastor",
+    "live": true,
+    "strength": 0.0,
+    "strength_avg": 0.0,
+    "colour": null,
+    "kelvin": null,
+    "mix": {},
+    "flashing": false,
+    "since": "2026-12-27T17:00:00.000+00:00",
+    "steady_s": 4.0,
+    "lights": {
+     "Spot 2": 0.0,
+     "PLL-panel 2": 0.0
+    }
+   },
+   "worship": {
+    "name": "Chvaly",
+    "live": true,
+    "strength": 0.0,
+    "strength_avg": 0.0,
+    "colour": null,
+    "kelvin": null,
+    "mix": {},
+    "flashing": false,
+    "since": "2026-12-27T17:00:00.000+00:00",
+    "steady_s": 4.0,
+    "lights": {
+     "Spot 1": 0.0,
+     "Spot 3": 0.0,
+     "Spot 4": 0.0,
+     "PLL-panel 1": 0.0
+    }
+   },
+   "backlight": {
+    "name": "Zadne svetlo",
+    "live": true,
+    "strength": 0.0,
+    "strength_avg": 0.0,
+    "colour": null,
+    "kelvin": null,
+    "mix": {
+     "red": 0.0,
+     "green": 0.0,
+     "blue": 0.0,
+     "white": 0.0
+    },
+    "flashing": false,
+    "since": "2026-12-27T17:00:00.000+00:00",
+    "steady_s": 4.0,
+    "lights": {
+     "PAR 5": 0.0
+    }
+   },
+   "background_bars": {
+    "name": "LED bary",
+    "live": true,
+    "strength": 0.0,
+    "strength_avg": 0.0,
+    "colour": null,
+    "kelvin": null,
+    "mix": {
+     "red": 0.0,
+     "green": 0.0,
+     "blue": 0.0,
+     "white": 0.0,
+     "amber": 0.0,
+     "uv": 0.0
+    },
+    "flashing": false,
+    "since": "2026-12-27T17:00:00.000+00:00",
+    "steady_s": 4.0,
+    "lights": {
+     "LED BAR 1": 0.0
+    }
+   },
+   "background_pars": {
+    "name": "Parky v pozadi",
+    "live": true,
+    "strength": 0.0,
+    "strength_avg": 0.0,
+    "colour": null,
+    "kelvin": null,
+    "mix": {
+     "red": 0.0,
+     "green": 0.0,
+     "blue": 0.0,
+     "white": 0.0
+    },
+    "flashing": false,
+    "since": "2026-12-27T17:00:00.000+00:00",
+    "steady_s": 4.0,
+    "lights": {
+     "PAR 7": 0.0,
+     "PAR 11": 0.0
+    }
+   },
+   "beams": {
+    "name": "Beamy",
+    "live": true,
+    "strength": 0.0,
+    "strength_avg": 0.0,
+    "colour": null,
+    "kelvin": null,
+    "mix": {},
+    "flashing": false,
+    "since": "2026-12-27T17:00:00.000+00:00",
+    "steady_s": 4.0,
+    "lights": {
+     "Beam 1": 0.0
+    }
+   },
+   "haze": {
+    "name": "Dym",
+    "live": true,
+    "strength": 0.0,
+    "strength_avg": 0.0,
+    "colour": null,
+    "kelvin": null,
+    "mix": {},
+    "flashing": false,
+    "since": "2026-12-27T17:00:00.000+00:00",
+    "steady_s": 4.0,
+    "lights": {
+     "HAZER": 0.0
+    }
+   }
+  }
+ },
+ "blinderkitten_closed": {
+  "version": "1.0.0",
+  "now": "2026-12-27T17:00:00.000+00:00",
+  "live": false,
+  "show": "NewLevelChurch_claude_v5.olga",
+  "problem": "no DMX from BlinderKitten",
+  "zones": {
+   "pastor": {
+    "name": "Pastor",
+    "live": false,
+    "strength": null,
+    "strength_avg": null,
+    "colour": null,
+    "kelvin": null,
+    "mix": null,
+    "flashing": null,
+    "since": null,
+    "steady_s": null,
+    "lights": null
+   },
+   "worship": {
+    "name": "Chvaly",
+    "live": false,
+    "strength": null,
+    "strength_avg": null,
+    "colour": null,
+    "kelvin": null,
+    "mix": null,
+    "flashing": null,
+    "since": null,
+    "steady_s": null,
+    "lights": null
+   },
+   "backlight": {
+    "name": "Zadne svetlo",
+    "live": false,
+    "strength": null,
+    "strength_avg": null,
+    "colour": null,
+    "kelvin": null,
+    "mix": null,
+    "flashing": null,
+    "since": null,
+    "steady_s": null,
+    "lights": null
+   },
+   "background_bars": {
+    "name": "LED bary",
+    "live": false,
+    "strength": null,
+    "strength_avg": null,
+    "colour": null,
+    "kelvin": null,
+    "mix": null,
+    "flashing": null,
+    "since": null,
+    "steady_s": null,
+    "lights": null
+   },
+   "background_pars": {
+    "name": "Parky v pozadi",
+    "live": false,
+    "strength": null,
+    "strength_avg": null,
+    "colour": null,
+    "kelvin": null,
+    "mix": null,
+    "flashing": null,
+    "since": null,
+    "steady_s": null,
+    "lights": null
+   },
+   "beams": {
+    "name": "Beamy",
+    "live": false,
+    "strength": null,
+    "strength_avg": null,
+    "colour": null,
+    "kelvin": null,
+    "mix": null,
+    "flashing": null,
+    "since": null,
+    "steady_s": null,
+    "lights": null
+   },
+   "haze": {
+    "name": "Dym",
+    "live": false,
+    "strength": null,
+    "strength_avg": null,
+    "colour": null,
+    "kelvin": null,
+    "mix": null,
+    "flashing": null,
+    "since": null,
+    "steady_s": null,
+    "lights": null
+   }
+  }
+ }
+}
