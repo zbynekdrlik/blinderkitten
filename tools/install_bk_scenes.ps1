@@ -18,4 +18,6 @@ $who = New-ScheduledTaskPrincipal -UserId $env:USERNAME -LogonType Interactive
 Register-ScheduledTask -TaskName $name -Action $action -Trigger $trigger, $again -Settings $settings -Principal $who -Force | Out-Null
 Start-ScheduledTask -TaskName $name
 Start-Sleep 4
-Invoke-RestMethod http://127.0.0.1:42011/api/scene
+# 503 = the service runs and BlinderKitten is closed
+curl.exe -s -S --fail-early -w " HTTP %{http_code}" http://127.0.0.1:42011/api/scene
+if ($LASTEXITCODE -ne 0) { throw "the service does not answer, see $dir\bk_scenes.log" }
