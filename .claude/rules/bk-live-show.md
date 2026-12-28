@@ -36,7 +36,7 @@ show (Art-Net to 127.0.0.1, MIDI off) and work on that.
   zhasne, r7 66 flyout dopredu), c2 PARKY hlinik effects,
   c3 LED BAR, c4 LED effects (Sila led), c5 beam movements, c6 r1-r4 concert beam movements (#35: 14 circle sin,
   16 circle sym dim, 17 osmicka, 18 tilt wave on group 6, speed fader max 40), c7-c8 Farby scenes from the bottom (c7 r1 DEFAULT,
-  c8 r1 Haze), row 8 c1-c3 strobe.
+  c7 r2 lock of wall-songs, c8 r1 Haze), row 8 c1-c3 strobe.
 - Cuelists: 10 DEFAULT (startup; its cue tasks go Farby 11 and the fader brightness cuelists
   22 BEAM SNV, 23 Parky, 24 LED BAR; 1 Chvalici and 2 Pastor are people spots, not started), 11 Farby (cue 1 "DEFAULT svetlo modra"),
   2 Pastor (owner 2026-12-20): on a fader, also sets 17 PARKY hore = backlight 4500K (R 0.7, G 0.44, B 0, W 1
@@ -156,4 +156,9 @@ Cue 1 "DEFAULT svetlo modra" starts with BK.
   `http://127.0.0.1:42010/api/dmx/<universe>` (`bk_live.py dmx` does). Unreal needs the task ended first; the QLC+ launcher does it.
   Update: `tools/install_bk_lights.ps1`. A renamed group (PARKY hore, PARKY dole, PARKY hlinik, LED BAR, Beam SNV, Hazer) or a
   changed fixture of Pastor/Chvalici needs the ZONES in it changed.
+- **BK scenes API** (#49): the task of that name runs `C:\Users\newlevel\bk_scenes\bk_scenes.py`; wall-songs starts the
+  Farby scenes through it (127.0.0.1:42011). A scene is offered by the `scene-NN` in the "Cue text" of its cue: give a new
+  scene the next free one, never move an old one to other colours. Cuelist 13 "Farby iba rucne" (button p1 c7 r2) =
+  wall-songs locked out; its cue text `wall-songs-lock` must stay. The service puts the lock back after a BK restart.
+  Update: `tools/install_bk_scenes.ps1`. Page 1 has no free cell left in c7-c8 for a scene button.
 - **Old shows** with effect IDs 201-211 are in `Documents\BlinderKitten\stare` (owner 2026-12-22, #37). Open v5.
