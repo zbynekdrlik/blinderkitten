@@ -299,3 +299,32 @@ def test_web_pages_are_refused(ask, bk):
 def test_other_addresses(ask):
     assert ask("/api/lights")[0] == 404
     assert ask("/api/scenes", {"id": "scene-06", "fade_s": 1})[0] == 404
+
+
+def test_a_closed_bk_is_known_at_once_and_logged_once(monkeypatch, tmp_path, caplog):
+    """Windows takes 2 s to refuse a closed port; wall-songs had given up by then (trial of 28.12.2026)."""
+    asked = []
+
+    def slow(address, timeout=None, *_, **__):
+        asked.append((address, timeout))
+        raise TimeoutError("timed out")
+    monkeypatch.setattr("socket.create_connection", slow)
+    token = tmp_path / "claude.token"
+    token.write_text("key")
+    monkeypatch.setattr(b.bk_mcp, "default_token_file", lambda: str(token))
+    caplog.set_level("INFO")
+    scenes = b.Scenes(b.Bk())
+    for _ in range(3):
+        with pytest.raises(b.NotReady):
+            scenes.start(ORDER)
+    assert all(timeout <= 0.3 for _, timeout in asked)
+    assert len([r for r in caplog.records if "does not answer" in r.getMessage()]) == 1
+
+
+def test_bk_that_answers_again_is_logged(ask, bk, caplog):
+    caplog.set_level("INFO")
+    bk.up = False
+    ask("/api/scene")
+    bk.restart()
+    ask("/api/scene", ORDER)
+    assert "BK answers again" in caplog.text
