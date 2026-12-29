@@ -88,7 +88,8 @@ Cue 1 "DEFAULT svetlo modra" starts with BK.
   61-66 beam tempo effects, 67-69 strobes (strobe fader c5), 70-72 mapping. Tap tempo must not drive movements;
   "Beat by cycles" cannot be 0 (min 1), so keep movements out of every tap action. Details: #34.
   The APC tap button (mapping `tempo`, note 119) taps by ID RANGE: FX 31-40, 41-60, 61-66, cuelists 41-80. After
-  renumbering effects change the ranges too (2026-12-12 it kept 201-241 and tapped nothing, #36).
+  renumbering effects change the ranges too (2026-12-12 it kept 201-241 and tapped nothing, #36), and
+  `TAPPED_EFFECTS` / `TAPPED_CUELISTS` in `tools/bk_scenes.py`, which give the same ones the tempo of wall-songs (#56).
 - **Tap tempo** (#36): taps set one shared beat grid; running effects glide onto it, they do not restart. An
   effect whose speed is changed by hand or by a fader afterwards runs free until the next tap.
   Chaser cuelists (TIK-TAK 78, pingpong 73, Sneh 77, Random Strobe 72) are no effects but follow the same grid; a

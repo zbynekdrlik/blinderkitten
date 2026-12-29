@@ -1,0 +1,209 @@
+diff --git a/Source/BKMcp.h b/Source/BKMcp.h
+index 9c2f9ce..e9506e5 100644
+--- a/Source/BKMcp.h
++++ b/Source/BKMcp.h
+@@ -5,8 +5,8 @@
+     OrganicUI's MCP server for BlinderKitten (newlevel patch 0003), modeled on Chataigne's
+     ChataigneMcp: authenticated loopback HTTP (default http://127.0.0.1:42002/mcp) exposing
+     the whole project tree: browse, inspect, create, remove, duplicate, set values, batch, undo,
+-    plus bk_configure (load JSON into an object), bk_save, bk_cues (what a cuelist holds and runs) and
+-    bk_go_cue (start one cue with a given fade, newlevel patch 0009).
++    plus bk_configure (load JSON into an object), bk_save, bk_cues (what a cuelist holds and runs),
++    bk_go_cue (start one cue with a given fade, newlevel patch 0009) and bk_tempo (give or read the beat, 0010).
+ 
+     The first time it is enabled it creates a Full Access client "claude" and writes its bearer
+     to %APPDATA%/BlinderKitten/MCP/claude.token (the only copy; delete the file and revoke the
+@@ -82,6 +82,7 @@ public:
+     void startLoadFile() override
+     {
+         run = newRun();
++        Effect::beatGrid.clear();
+         if (server) server->invalidateDocument();
+         if (juce::MessageManager::getInstance()->isThisTheMessageThread()) organic.invalidateDocument(); else triggerAsyncUpdate();
+     }
+@@ -129,6 +130,21 @@ private:
+             {"run", (juce::int64)run.load()}, {"cue", running ? var(cuelist->cueA->id->floatValue()) : var()}});
+     }
+ 
++    var tempoState()
++    {
++        const double beatMs = Effect::beatGrid.length();
++        return organic::mcp::object({{"bpm", beatMs > 0 ? var(60000.0 / beatMs) : var()},
++            {"changes", Effect::beatGrid.changes()}, {"run", (juce::int64)run.load()}});
++    }
++
++    /** the seconds this call has waited; the server gives every call 30 s from the moment it came */
++    static double waited(const var& args, const organic::mcp::Context& context)
++    {
++        const double age = 30.0 - (context.deadline - Time::getMillisecondCounterHiRes()) / 1000.0;
++        if (args.hasProperty("within") && age > (double)args["within"]) throw organic::mcp::Error(-32000, "Too late: the call waited " + String(age, 2) + " s");
++        return age;
++    }
++
+     void registerOperations()
+     {
+         using namespace organic::mcp;
+@@ -194,9 +210,7 @@ private:
+                 {"within", object({{"type", "number"}, {"minimum", 0}, {"maximum", 30}})}}), organic::mcp::array({"cuelist", "cue", "fade"})), control,
+             [this](const var& args, Context& context)
+             {
+-                // the server gives every call 30 s from the moment it came
+-                const double age = 30.0 - (context.deadline - Time::getMillisecondCounterHiRes()) / 1000.0;
+-                if (args.hasProperty("within") && age > (double)args["within"]) throw Error(-32000, "Too late: the call waited " + String(age, 2) + " s");
++                waited(args, context);
+                 auto* cuelist = cuelistById(args["cuelist"]);
+                 for (auto* cue : cuelist->cues.items)
+                 {
+@@ -207,6 +221,23 @@ private:
+                 }
+                 throw Error(-32602, "No cue " + args["cue"].toString() + " in " + cuelist->niceName);
+             });
++        const var ids = object({{"type", "array"}, {"items", integerSchema(1, INT32_MAX)}});
++        add("bk_tempo", "The beat of the tap tempo. With bpm it is set as if tapped exactly: beatIn is the seconds until beat 1, counted from the call (negative: it has passed); without beatIn only the pace changes. The effects and cuelists listed follow it, as after a tap; IDs that are not in the show are left out. Without bpm nothing changes. The answer: bpm (null when there is none yet), changes, a number that changes with every tap and every given tempo, and run as in bk_cues.",
++            schema(object({{"bpm", object({{"type", "number"}, {"minimum", 10}, {"maximum", 1000}})}, {"beatIn", object({{"type", "number"}, {"minimum", -60}, {"maximum", 60}})},
++                {"effects", ids}, {"cuelists", ids}, {"within", object({{"type", "number"}, {"minimum", 0}, {"maximum", 30}})}}), organic::mcp::array({})), control,
++            [this](const var& args, Context& context)
++            {
++                if (!args.hasProperty("bpm")) return tempoState();
++                const double age = waited(args, context), now = Time::getMillisecondCounterHiRes(), beatMs = 60000.0 / (double)args["bpm"];
++                if (args.hasProperty("beatIn")) Effect::beatGrid.set(beatMs, now + ((double)args["beatIn"] - age) * 1000.0);
++                else Effect::beatGrid.setPace(beatMs, now);
++                if (auto* effects = args["effects"].getArray())
++                    for (auto& id : *effects) if (auto* effect = Brain::getInstance()->getEffectById((int)id)) effect->followBeat();
++                if (auto* cuelists = args["cuelists"].getArray())
++                    for (auto& id : *cuelists) if (auto* cuelist = Brain::getInstance()->getCuelistById((int)id)) cuelist->followBeat();
++                LOG("MCP bk_tempo " << args["bpm"].toString());
++                return tempoState();
++            });
+     }
+ };
+ 
+diff --git a/Source/Definitions/Cuelist/Cuelist.cpp b/Source/Definitions/Cuelist/Cuelist.cpp
+index ace365c..126efa2 100644
+--- a/Source/Definitions/Cuelist/Cuelist.cpp
++++ b/Source/Definitions/Cuelist/Cuelist.cpp
+@@ -2083,6 +2083,11 @@ void Cuelist::timecodeUpdated(int tc) {
+ void Cuelist::tapTempo() {
+ 	BKEngine* e = dynamic_cast<BKEngine*>(BKEngine::mainEngine);
+ 	if (!Effect::beatGrid.tap(Time::getMillisecondCounterHiRes(), e->tapTempoHistory->intValue())) return;
++	followBeat();
++}
++
++void Cuelist::followBeat() {
++	if (Effect::beatGrid.length() <= 0) return;
+ 	chaserSpeed->setValue(60000. * chaserStepPerTap->floatValue() / Effect::beatGrid.length());
+ 	beatTapped = true;
+ }
+diff --git a/Source/Definitions/Cuelist/Cuelist.h b/Source/Definitions/Cuelist/Cuelist.h
+index 3ab4287..386eb4e 100644
+--- a/Source/Definitions/Cuelist/Cuelist.h
++++ b/Source/Definitions/Cuelist/Cuelist.h
+@@ -77,6 +77,7 @@ public:
+     int chaserIsGoingBackward = false;
+     int chaserRemainingSteps = 0;
+     void tapTempo();
++    void followBeat(); // step on the shared beat, at this chaser's steps per tap
+     std::atomic<bool> beatTapped{ false }; // this chaser follows the beat the operator taps (#36)
+     double chaserAimed = 0; // the beat grid line the running step ends on, ms
+     double chaserStepEnd(double now, double duration);
+diff --git a/Source/Definitions/Effect/BeatGrid.h b/Source/Definitions/Effect/BeatGrid.h
+index 694ecbc..a0eb559 100644
+--- a/Source/Definitions/Effect/BeatGrid.h
++++ b/Source/Definitions/Effect/BeatGrid.h
+@@ -3,6 +3,7 @@
+   fitted as a straight line through the last taps, which evens out the hand in tempo and phase.
+   One bad tap does not change the tempo: a missed tap counts as the beats that passed, a double hit
+   is ignored. Two intervals in a row that agree are a new tempo.
++  A tempo can also be given as a number (set, #56); the next tap by hand starts a new count.
+   Taps come from the MIDI and the message thread, positions are read by the brain thread.
+ */
+ 
+@@ -54,6 +55,34 @@ public:
+ 		return true;
+ 	}
+ 
++	/** An exact tempo instead of taps: ms per beat, first = the time of beat 1. */
++	void set(double newBeatMs, double first)
++	{
++		std::lock_guard<std::mutex> guard(lock);
++		give(newBeatMs, first);
++	}
++
++	/** Another tempo, the beat that runs goes on from where it is now. */
++	void setPace(double newBeatMs, double now)
++	{
++		std::lock_guard<std::mutex> guard(lock);
++		give(newBeatMs, beatMs > 0 ? now - (now - beatOne) / beatMs * newBeatMs : now);
++	}
++
++	/** Nothing tapped: another show is loaded. */
++	void clear()
++	{
++		std::lock_guard<std::mutex> guard(lock);
++		give(0, 0);
++	}
++
++	/** Another number after every tap that made a tempo and every given one: tells who was last. */
++	int changes()
++	{
++		std::lock_guard<std::mutex> guard(lock);
++		return changed;
++	}
++
+ 	/** ms per beat, 0 = nothing tapped yet */
+ 	double length()
+ 	{
+@@ -96,8 +125,19 @@ public:
+ private:
+ 	struct Tap { double time; int beat; };
+ 
++	void give(double newBeatMs, double first)
++	{
++		beatMs = newBeatMs;
++		beatOne = first;
++		taps.clear();
++		hasTap = false;
++		oddInterval = 0;
++		++changed;
++	}
++
+ 	void fit(double now)
+ 	{
++		++changed;
+ 		double n = (double)taps.size(), meanBeat = 0, meanTime = 0, sumXY = 0, sumXX = 0;
+ 		for (auto& t : taps) {
+ 			meanBeat += t.beat / n;
+@@ -119,4 +159,5 @@ private:
+ 	int oddBeat = 0;        // beat at its start
+ 	double beatOne = 0;     // ms
+ 	double beatMs = 0;
++	int changed = 0;
+ };
+diff --git a/Source/Definitions/Effect/Effect.cpp b/Source/Definitions/Effect/Effect.cpp
+index dc93bb4..8373bd6 100644
+--- a/Source/Definitions/Effect/Effect.cpp
++++ b/Source/Definitions/Effect/Effect.cpp
+@@ -462,6 +462,11 @@ void Effect::updateName() {
+ void Effect::tapTempo() {
+ 	BKEngine* e = dynamic_cast<BKEngine*>(BKEngine::mainEngine);
+ 	if (!beatGrid.tap(Time::getMillisecondCounterHiRes(), e->tapTempoHistory->intValue())) return;
++	followBeat();
++}
++
++void Effect::followBeat() {
++	if (beatGrid.length() <= 0) return;
+ 	speed->setValue(60000. / (beatGrid.length() * jmax(1.0, (double)beatPerCycle->floatValue())));
+ 	beatTapped = true;
+ }
+diff --git a/Source/Definitions/Effect/Effect.h b/Source/Definitions/Effect/Effect.h
+index 3476c8a..2301e42 100644
+--- a/Source/Definitions/Effect/Effect.h
++++ b/Source/Definitions/Effect/Effect.h
+@@ -105,6 +105,7 @@ public:
+     void kill();
+     float applyToChannel(SubFixtureChannel* fc, float currentVal, double now);
+     void tapTempo();
++    void followBeat(); // run on the shared beat, at this effect's beats per cycle
+ 
+     void midiClockInterfaceChanged();
+     MIDIInterface* currentMidiClockSyncInterface = nullptr;

@@ -1,11 +1,15 @@
 #!/usr/bin/env python3
-"""Lets wall-songs start the colour scenes of BlinderKitten, and nothing else (#49). Runs ON songs-snv.
+"""Lets wall-songs start the colour scenes of BlinderKitten (#49) and give it the tempo of the song (#56),
+and nothing else. Runs ON songs-snv.
 
     bk_scenes.py [--port 42011] [--log <file>] [--state <file>]
 
     GET  /api/scenes   the scenes of cuelist 11 Farby: id, name, base and effect colour
-    GET  /api/scene    the running one: id, name, by (wall-songs | hand), since; enabled
+    GET  /api/scene    the running one: id, name, by (wall-songs | hand), since; enabled;
+                       tempo {bpm, by} or null
     POST /api/scene    {"id": "scene-03", "fade_s": 2.5} -> {"taken": true} or {"taken": false, "reason": "..."}
+    POST /api/tempo    {"bpm": 128.0, "beat_in_s": 0.31} -> the same answers. beat_in_s = seconds from the call to a
+                       beat, which becomes beat 1; without it the pace changes and the beat stays where it is
 
 It answers on this computer only (127.0.0.1) and holds the key to BK's MCP server, which opens the whole show.
 The id of a scene stands in the field "Cue text" of its cue (scene-03), so renaming and sorting do not
@@ -32,7 +36,7 @@ from http.server import BaseHTTPRequestHandler
 import bk_mcp
 from bk_lights import RGB_OF, Server
 
-VERSION = "1.0.1"
+VERSION = "1.1.0"
 PORT = 42011
 BK_PORT = 42002   # BK's MCP server, the default of bk_mcp.Client
 SCENES = 11       # cuelist Farby
@@ -40,6 +44,9 @@ LOCK = 13         # cuelist "Farby iba rucne", no lights of its own
 LOCK_TEXT = "wall-songs-lock"  # "Cue text" of its cue; only that cue is ever started by us
 BASE, EFFECT = 21, 10   # groups ALL and PARKY hlinik (.claude/rules/bk-live-show.md, order of a scene)
 MAX_FADE_S = 10.0
+# what the operators' tap button taps (mapping "tempo" of the APC, note 119); no movements (#34)
+TAPPED_EFFECTS, TAPPED_CUELISTS = list(range(31, 67)), list(range(41, 81))
+MIN_BPM, MAX_BPM, MAX_BEAT_IN_S = 30, 300, 10.0
 START_WITHIN_S = 0.5   # a start that cannot begin by then is refused, by us or by BK itself
 BK_TIMEOUT_S = 2.0
 REACH_S = 0.3           # on this computer BK takes a connection at once; Windows needs 2 s to refuse one
@@ -60,6 +67,14 @@ class TooLate(NotReady):
 
 class BadRequest(Exception):
     pass
+
+
+def number(order, name, least, most):
+    value = order.get(name)
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value) \
+            or not least <= value <= most:
+        raise BadRequest(f"{name} must be a number from {least:g} to {most:g}")
+    return value
 
 
 def params(item):
@@ -140,7 +155,7 @@ class Memory:
 
     def __init__(self, path=None):
         self.path, self.unsaved = path, False
-        self.data = {"run": None, "locked": False, "ours": None}
+        self.data = {"run": None, "locked": False, "ours": None, "tempo": None}
         try:
             if path:
                 with open(path, encoding="utf-8") as f:
@@ -237,6 +252,7 @@ class Scenes:
         with self._bk(self.clock(), reading=True):
             locked, now = self._locked(), self.bk.call("bk_cues", cuelist=SCENES)
             body = {"id": None, "name": None, "by": None, "since": None, "enabled": not locked}
+            body["tempo"] = self._tempo()
             running = next((c for c in now["cues"] if c["id"] == now["cue"]), None)
             if running is None:
                 return body
@@ -250,16 +266,45 @@ class Scenes:
                         .isoformat(timespec="milliseconds"))
             return body
 
+    def _tempo(self):
+        """The tempo of the lights; None = not given or tapped yet, or a BK before 0010, whose scenes still work."""
+        try:
+            now = self.bk.call("bk_tempo")
+        except NotReady:
+            return None
+        if now["bpm"] is None:
+            return None
+        ours = self.memory.data["tempo"] == [now["run"], now["changes"]]
+        return {"bpm": round(now["bpm"], 2), "by": "wall-songs" if ours else "hand"}
+
+    def tempo(self, order):
+        arrived = self.clock()
+        if not isinstance(order, dict):
+            raise BadRequest("send a JSON object")
+        bpm, beat = number(order, "bpm", MIN_BPM, MAX_BPM), None
+        if order.get("beat_in_s") is not None:
+            beat = number(order, "beat_in_s", 0, MAX_BEAT_IN_S)
+        with self._bk(arrived, reading=False):
+            if self._locked():
+                return self._refuse(f"tempo {bpm:g}", "off")
+            passed = self.clock() - arrived
+            if passed >= START_WITHIN_S:
+                raise TooLate("too late for this tempo")
+            place = {} if beat is None else {"beatIn": beat - passed}
+            done = self.bk.call("bk_tempo", bpm=bpm, effects=TAPPED_EFFECTS, cuelists=TAPPED_CUELISTS,
+                                within=START_WITHIN_S - passed, **place)
+            self.memory.set(tempo=[done["run"], done["changes"]])
+        log.info("tempo %g, %s", bpm, "the beat stays" if beat is None else f"beat 1 in {beat:g} s")
+        return {"taken": True}
+
     def start(self, order):
         arrived = self.clock()
         if not isinstance(order, dict):
             raise BadRequest("send a JSON object")
-        scene, fade = order.get("id"), order.get("fade_s")
+        scene = order.get("id")
         if not isinstance(scene, str):
             raise BadRequest("id must be a text like scene-03")
-        if isinstance(fade, bool) or not isinstance(fade, (int, float)) or not math.isfinite(fade) \
-                or not 0 <= fade <= MAX_FADE_S:
-            raise BadRequest(f"fade_s must be a number from 0 to {MAX_FADE_S:g}")
+        fade = number(order, "fade_s", 0, MAX_FADE_S)
         with self._bk(arrived, reading=False):
             if self._locked():
                 return self._refuse(scene, "off")
@@ -275,8 +320,8 @@ class Scenes:
         return {"taken": True}
 
     @staticmethod
-    def _refuse(scene, reason):
-        log.info("%s not taken: %s", scene, reason)
+    def _refuse(what, reason):
+        log.info("%s not taken: %s", what, reason)
         return {"taken": False, "reason": reason}
 
 
@@ -317,16 +362,17 @@ def handler(scenes, port):
             body = self.rfile.read(min(length, 16 * MAX_BODY))
             if self._from_a_web_page():
                 return self._answer(403, {"error": "not for web pages"})
-            if self.path != "/api/scene":
+            what = {"/api/scene": scenes.start, "/api/tempo": scenes.tempo}.get(self.path)
+            if what is None:
                 return self._answer(404, {"error": "nothing here"})
             try:
                 if not 0 < length <= MAX_BODY:
                     raise BadRequest("send a short JSON object")
-                self._answer(200, scenes.start(json.loads(body)))
+                self._answer(200, what(json.loads(body)))
             except (BadRequest, ValueError) as e:
                 self._answer(400, {"error": str(e)})
             except NotReady as e:
-                log.info("a start was not taken: %s", e)
+                log.info("%s was not taken: %s", self.path, e)
                 self._answer(200, {"taken": False, "reason": "blinderkitten not ready"})
 
         def log_message(self, fmt, *args):

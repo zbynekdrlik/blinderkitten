@@ -56,10 +56,12 @@ phase checks that effects follow the tap-tempo beat (#31): two effects are tappe
 0.37 s apart, and must stand at the same point of their cycle ("Current Position").
 
 glide taps the tempo while two effects of 4 beats per cycle run: neither may jump or restart, and
-one cycle later both must stand on the tapped beat, the first tap being beat 1 (#36).
+one cycle later both must stand on the tapped beat, the first tap being beat 1 (#36). Then the same for
+a tempo given as a number over bk-patch/0010 (#56). chase ... given does that for a chaser.
 
 live runs every editing command of tools/bk_live.py on the running BK and reads the saved show back (#26),
-and starts cues with a given fade over bk-patch/0009, watching the DMX on the way (#49).
+and starts cues with a given fade over bk-patch/0009, watching the DMX on the way (#49), and gives a tempo
+through tools/bk_scenes.py (#56).
 
 midi-quit closes BK while pads of a virtual MIDI controller are pressed; BK must exit with code 0
 (#30: the MIDI thread used panels that the close had already deleted).
@@ -948,6 +950,25 @@ def glide_check(exe, show, ids=(202, 205), beats=4.0, beat=0.5, taps=9, tol=0.06
             print(f"GLIDE: {name}: {bpm:.1f} beats per minute, tapped {want}", flush=True)
             if abs(bpm / want - 1) > 0.08:
                 problems.append(f"{name} gives {bpm:.0f} beats per minute instead of {want}")
+
+        # a tempo as a number (#56): from the 171 of the taps to exactly 100, beat 1 comes in 0.31 s
+        cycle, sent = beats * 0.6, time.perf_counter()
+        told = client.call("bk_tempo", {"bpm": 100, "beatIn": 0.31, "effects": [*ids, 9999], "within": 1})
+        if abs(told["bpm"] - 100) > 0.001:
+            problems.append(f"bk_tempo tells {told}")
+        given = {i: [position(i)] for i in ids}
+        while time.perf_counter() < sent + 2 * cycle:
+            for i in ids:
+                given[i].append(position(i))
+        for i in ids:
+            worst = max((p1 - p0) % 1.0 - 1.5 * (t1 - t0) / cycle for (t0, p0), (t1, p1) in itertools.pairwise(given[i]))
+            t, p = given[i][-1]
+            d = phase_diff(p, (t - sent - 0.31) / cycle % 1.0)
+            pace = children(client, fx[i])["Speed"]["value"] * beats
+            print(f"GLIDE: given 100: effect {i} at {pace:.2f}, {d:.3f} of a cycle off the beat, largest step over "
+                  f"1.5x speed {worst:.3f}", flush=True)
+            if d > tol or worst > tol or abs(pace - 100) > 0.1:
+                problems.append(f"effect {i} does not glide onto a given tempo")
         if problems:
             raise SystemExit("; ".join(problems))
         return 0
@@ -982,10 +1003,11 @@ def step_count_ok(count, wanted, long):
     return wanted - (1 if long else 0.03 * wanted) <= count <= wanted + max(1, 0.01 * wanted)
 
 
-def chase_check(exe, show, per_tap, cuelist=78, tap_every=0.5, taps=9, late=0.065, run=25.0):
+def chase_check(exe, show, per_tap, given=False, cuelist=78, tap_every=0.5, taps=9, late=0.065, run=25.0):
     """0 = the steps of a tapped chaser cuelist (TIK-TAK on the LED bars) land on the tapped beat and are
     still on it after run seconds (#36). per_tap = steps per tap; late = seconds a step may be off: one
-    DMX frame, one brain loop and the read. Steps shorter than twice that are only counted."""
+    DMX frame, one brain loop and the read. Steps shorter than twice that are only counted. given = the
+    tempo comes as a number instead of taps (#56)."""
     sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
     import bk_mcp
     socks = open_sockets()
@@ -1009,7 +1031,10 @@ def chase_check(exe, show, per_tap, cuelist=78, tap_every=0.5, taps=9, late=0.06
         osc.sendto(osc_message(f"/cuelist/{cuelist}/go"), OSC_ADDR)
         collect(socks, 1.3)
         tapped, first = [], time.perf_counter()
-        for n in range(taps):
+        if given:
+            client.call("bk_tempo", {"bpm": 60 / tap_every, "beatIn": 0.31, "cuelists": [cuelist]})
+            tapped, taps = [first + 0.31], 1
+        for n in range(0 if given else taps):
             while time.perf_counter() < first + n * tap_every:
                 time.sleep(0.002)
             client.call("organic_trigger", {"handle": tap})
@@ -1305,6 +1330,7 @@ def scene_change(client, socks):
         measure(socks, frames, start)
         sender.join()
         after, state_now = state(), ask()
+        tempo_change(client, ask)
     if answers != [{"taken": True}] or (state_now["id"], state_now["by"]) != ("scene-02", "wall-songs"):
         raise SystemExit(f"bk_scenes: {answers} {state_now}")
     ours = client.call("bk_cues", {"cuelist": 902})
@@ -1334,6 +1360,27 @@ def scene_change(client, socks):
         raise SystemExit(f"bk_cues after OFF: {left}")
 
 
+def tempo_change(client, ask):
+    """The tempo of wall-songs through the service: taken, told as ours, and as the hand's after taps (#56)."""
+    if ask()["tempo"] is not None:
+        raise SystemExit(f"tempo before any was given: {ask()}")
+    effect = create(client, find(client, "Effect", address="/effect")["handle"], "", "")
+    import bk_scenes
+    bk_scenes.TAPPED_EFFECTS = [children(client, effect)["ID"]["value"]]
+    if ask({"bpm": 128.0, "beat_in_s": 0.31}, "tempo") != {"taken": True} or ask()["tempo"] != {"bpm": 128.0, "by": "wall-songs"}:
+        raise SystemExit(f"tempo of wall-songs: {ask()}")
+    speed = children(client, effect)["Speed"]["value"]
+    if abs(speed - 128) > 0.01:
+        raise SystemExit(f"the effect runs at {speed}, given 128")
+    for _ in range(4):
+        client.call("organic_trigger", {"handle": children(client, effect)["Tap tempo"]["handle"]})
+        time.sleep(0.6)
+    tempo = ask()["tempo"]
+    print(f"  tempo 128 given, then tapped by hand: {tempo}", flush=True)
+    if tempo["by"] != "hand" or not 85 < tempo["bpm"] < 105:
+        raise SystemExit(f"tempo after taps by hand: {tempo}")
+
+
 def measure(socks, frames, start):
     while time.time() - start < 3.5:
         frames.append((time.time() - start, {p: dmx for p, _, dmx in collect(socks, 0.02)}))
@@ -1349,9 +1396,9 @@ def scene_service():
     server.RequestHandlerClass = bk_scenes.handler(bk_scenes.Scenes(bk_scenes.Bk()), port)
     threading.Thread(target=server.serve_forever, daemon=True).start()
 
-    def ask(order=None):
+    def ask(order=None, what="scene"):
         data = None if order is None else json.dumps(order).encode()
-        with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/scene", data, timeout=10) as answer:
+        with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/{what}", data, timeout=10) as answer:
             return json.load(answer)
     try:
         yield ask
@@ -1622,7 +1669,7 @@ def main(argv):
     if cmd == "midi-quit":
         return midi_quit_check(argv[1], argv[2])
     if cmd == "chase":
-        return chase_check(argv[1], argv[2], float(argv[3]))
+        return chase_check(argv[1], argv[2], float(argv[3]), given="given" in argv)
     if cmd == "glide":
         return glide_check(argv[1], argv[2])
     if cmd == "reload-stress":
