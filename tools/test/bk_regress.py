@@ -1003,10 +1003,17 @@ def step_count_ok(count, wanted, long):
     return wanted - (1 if long else 0.03 * wanted) <= count <= wanted + max(1, 0.01 * wanted)
 
 
+def on_the_beat(off, late):
+    """off: seconds every step came after (or before) its beat. One step in 20 may be up to twice as late: a busy
+    computer holds one packet back now and then (52544828585: a step at 75 ms, at most 55 in the other four fifths, with a
+    chaser that did not change). A chaser that runs beside the beat is off with most of its steps (#36)."""
+    return sum(abs(x) > late for x in off) <= len(off) // 20 and max(map(abs, off)) <= 2 * late
+
+
 def chase_check(exe, show, per_tap, given=False, cuelist=78, tap_every=0.5, taps=9, late=0.065, run=25.0):
     """0 = the steps of a tapped chaser cuelist (TIK-TAK on the LED bars) land on the tapped beat and are
     still on it after run seconds (#36). per_tap = steps per tap; late = seconds a step may be off: one
-    DMX frame, one brain loop and the read. Steps shorter than twice that are only counted. given = the
+    DMX frame, one brain loop and the read (on_the_beat). Steps shorter than twice that are only counted. given = the
     tempo comes as a number instead of taps (#56)."""
     sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
     import bk_mcp
@@ -1033,7 +1040,7 @@ def chase_check(exe, show, per_tap, given=False, cuelist=78, tap_every=0.5, taps
         tapped, first = [], time.perf_counter()
         if given:
             client.call("bk_tempo", {"bpm": 60 / tap_every, "beatIn": 0.31, "cuelists": [cuelist]})
-            tapped, taps = [first + 0.31], 1
+            tapped, taps = [(first + time.perf_counter()) / 2 + 0.31], 1  # BK counts from the arrival of the call
         for n in range(0 if given else taps):
             while time.perf_counter() < first + n * tap_every:
                 time.sleep(0.002)
@@ -1069,7 +1076,7 @@ def chase_check(exe, show, per_tap, given=False, cuelist=78, tap_every=0.5, taps
             raise SystemExit("the chaser does not make the tapped number of steps")
         if long and any(b - a < beat / 2 for a, b in itertools.pairwise(steps)):
             raise SystemExit("a step is followed by another one at once")
-        if long and max(abs(x) for x in off) * beat > late:
+        if long and not on_the_beat([x * beat for x in off], late):
             raise SystemExit("the steps are not on the tapped beat")
         return 0
     except BaseException:

@@ -252,6 +252,18 @@ def test_step_count_limits():
     assert not r.step_count_ok(550, 575, False) and not r.step_count_ok(585, 575, False)
 
 
+def test_one_late_step_is_no_chaser_beside_the_beat():
+    good = [0.03, 0.05, 0.02, 0.045, 0.055] * 10
+    assert r.on_the_beat(good, 0.065)
+    assert r.on_the_beat([*good[:-1], 0.075], 0.065)          # 52544828585, a chaser that did not change
+    assert not r.on_the_beat([*good[:-1], 0.14], 0.065)       # more than a held back packet
+    assert not r.on_the_beat([*good[:-3], 0.07, 0.07, 0.07], 0.065)
+    assert not r.on_the_beat([0.075, *good[:18]], 0.065)      # too few steps to excuse one
+    slides = [((i / 50 - 0.29 + 0.5) % 1.0 - 0.5) * 0.5 for i in range(50)]
+    assert not r.on_the_beat(slides, 0.065)                   # 51083795034: the chaser before #36
+    assert not r.on_the_beat([0.08] * 50, 0.065)              # in time, but beside the beat
+
+
 def test_crossfade_goes_straight_or_strays():
     a, b = {1: bytes([200, 0, 100])}, {1: bytes([0, 200, 100])}
     way = [(0.0, dict(a)), (0.1, {1: bytes([100, 100, 100])}), (0.2, {}), (0.3, dict(b)), (0.4, dict(b))]
