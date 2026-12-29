@@ -1,10 +1,11 @@
-"""BeatGrid.h of bk-patch 0005 (#36), compiled out of the patch: what the operator's taps do to the tempo."""
+"""BeatGrid.h of bk-patch 0005 and 0010 (#36, #56), compiled out of the patches: what taps and a given tempo do."""
 import os
 import subprocess
 
 import pytest
 
-PATCH = os.path.join(os.path.dirname(__file__), "..", "..", "bk-patch", "0005-effect-beat-phase.patch")
+PATCHES = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "bk-patch")
+HEADER = "Source/Definitions/Effect/BeatGrid.h"
 DRIVER = """
 #include "BeatGrid.h"
 #include <cstdio>
@@ -13,12 +14,18 @@ int main() { BeatGrid g; double t; while (std::scanf("%lf", &t) == 1) {
 """
 
 
+def write_header(folder):
+    """BeatGrid.h as the build has it, into folder"""
+    for name in ("0005-effect-beat-phase.patch", "0010-tempo-as-a-number.patch"):
+        subprocess.run(["git", "apply", f"--include={HEADER}", os.path.join(PATCHES, name)], cwd=folder, check=True,
+                       env={**os.environ, "GIT_CEILING_DIRECTORIES": str(folder.parent)})
+    (folder / "BeatGrid.h").write_text((folder / HEADER).read_text())
+
+
 @pytest.fixture(scope="module")
 def grid(tmp_path_factory):
     d = tmp_path_factory.mktemp("grid")
-    with open(PATCH, encoding="utf-8", newline="") as f:
-        part = f.read().split("+++ b/Source/Definitions/Effect/BeatGrid.h\n", 1)[1].split("\ndiff --git")[0]
-    (d / "BeatGrid.h").write_text("".join(line[1:] + "\n" for line in part.split("\n") if line.startswith("+")))
+    write_header(d)
     (d / "main.cpp").write_text(DRIVER)
     subprocess.run(["g++", "-std=c++17", "-Wall", "-Werror", "-o", d / "grid", d / "main.cpp"], check=True)
 
@@ -98,9 +105,7 @@ int main(int, char** v) { BeatGrid g; double beat = std::atof(v[1]), per = std::
 @pytest.mark.parametrize("per_tap", [1, 2, 6, 6.7, 8, 11.2, 11.5])
 def test_a_chaser_keeps_the_tapped_rate(tmp_path, bpm, per_tap):
     """Every setting of the church show: no step is lost, none comes later than two brain loops."""
-    with open(PATCH, encoding="utf-8", newline="") as f:
-        part = f.read().split("+++ b/Source/Definitions/Effect/BeatGrid.h\n", 1)[1].split("\ndiff --git")[0]
-    (tmp_path / "BeatGrid.h").write_text("".join(x[1:] + "\n" for x in part.split("\n") if x.startswith("+")))
+    write_header(tmp_path)
     (tmp_path / "main.cpp").write_text(CHASER)
     subprocess.run(["g++", "-std=c++17", "-Wall", "-Werror", "-o", tmp_path / "c", tmp_path / "main.cpp"], check=True)
     out = subprocess.run([tmp_path / "c", str(60000 / bpm), str(per_tap), "25"], capture_output=True, text=True, check=True)
@@ -125,11 +130,65 @@ int main(int, char** v) { BeatGrid g; double beat = std::atof(v[1]), pause = std
 @pytest.mark.parametrize("pause", [0.3, 0.9, 1.5, 2.5, 3.1])
 def test_a_chaser_started_again_does_not_rush(tmp_path, beat, pause):
     """Stopped and started again within three steps it made one step per brain loop to catch up."""
-    with open(PATCH, encoding="utf-8", newline="") as f:
-        part = f.read().split("+++ b/Source/Definitions/Effect/BeatGrid.h\n", 1)[1].split("\ndiff --git")[0]
-    (tmp_path / "BeatGrid.h").write_text("".join(x[1:] + "\n" for x in part.split("\n") if x.startswith("+")))
+    write_header(tmp_path)
     (tmp_path / "main.cpp").write_text(RESTART)
     subprocess.run(["g++", "-std=c++17", "-Wall", "-Werror", "-o", tmp_path / "c", tmp_path / "main.cpp"], check=True)
     out = subprocess.run([tmp_path / "c", str(beat), str(pause)], capture_output=True, text=True, check=True)
     steps = list(map(float, out.stdout.split()))
     assert min(steps) >= min(0.45 * beat, 440) and max(steps) <= 1.5 * beat
+
+
+GIVEN = """
+#include "BeatGrid.h"
+#include <cstdio>
+#include <cstring>
+// commands: tap <ms> | set <ms per beat> <beat 1> | pace <ms per beat> <now> | clear | at <ms>
+int main() { BeatGrid g; char c[8]; double a, b; while (std::scanf("%7s", c) == 1) {
+  if (!std::strcmp(c, "tap")) { std::scanf("%lf", &a); g.tap(a, 8); }
+  else if (!std::strcmp(c, "set")) { std::scanf("%lf %lf", &a, &b); g.set(a, b); }
+  else if (!std::strcmp(c, "pace")) { std::scanf("%lf %lf", &a, &b); g.setPace(a, b); }
+  else if (!std::strcmp(c, "clear")) g.clear();
+  else { std::scanf("%lf", &a); std::printf("%.6f %.6f %d\\n", g.length(), g.position(a, 4) * 4, g.changes()); } } }
+"""
+
+
+@pytest.fixture(scope="module")
+def play(tmp_path_factory):
+    d = tmp_path_factory.mktemp("given")
+    write_header(d)
+    (d / "main.cpp").write_text(GIVEN)
+    subprocess.run(["g++", "-std=c++17", "-Wall", "-Wno-unused-result", "-o", d / "given", d / "main.cpp"], check=True)
+
+    def play(commands):
+        out = subprocess.run([d / "given"], input=commands, capture_output=True, text=True, check=True).stdout
+        return [(float(ms), float(beat), int(n)) for ms, beat, n in map(str.split, out.splitlines())]
+    return play
+
+
+def test_a_given_tempo_has_its_beat_one_where_it_was_said(play):
+    before, on, later = play("set 500 1300 at 1050 at 1300 at 2050")
+    assert before[:2] == pytest.approx((500, 3.5)) and beat_off(on[1], 0) < 0.01 and later[1] == pytest.approx(1.5)
+
+
+def test_another_pace_keeps_the_running_beat(play):
+    a, b, c = play("set 500 1000 at 1750 pace 400 1750 at 1750 at 2150")
+    assert a[1] == pytest.approx(1.5) and b[:2] == pytest.approx((400, 1.5)) and c[1] == pytest.approx(2.5)
+
+
+def test_a_pace_alone_starts_a_beat(play):
+    assert play("pace 400 1000 at 1400")[0][:2] == pytest.approx((400, 1))
+
+
+def test_taps_after_a_given_tempo_win(play):
+    given, first, second = play("tap 1 tap 501 set 500 1000 at 1200 tap 1200 at 1200 tap 1600 tap 2000 at 2000")
+    assert first == given  # one tap is no tempo yet: the given one runs on
+    assert second[:2] == pytest.approx((400, 2)) and second[2] > given[2]
+
+
+def test_changes_tell_who_was_last(play):
+    n = [r[2] for r in play("at 0 set 500 0 at 1 at 2 tap 1000 at 1000 tap 1500 at 1500 set 500 0 at 1600 clear at 1700")]
+    assert n[1] == n[2] == n[3] and len({n[0], n[1], n[4], n[5], n[6]}) == 5
+
+
+def test_another_show_has_no_tempo(play):
+    assert play("set 500 0 clear at 100")[0][:2] == (0, 0)

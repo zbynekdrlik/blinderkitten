@@ -99,21 +99,27 @@ It gets the packets of `viz1`..`viz4` (127.0.0.1:5568), and Windows gives them o
 Before opening the Unreal viewer: `schtasks /end /tn "BK lights API"`. The task starts again within a minute and gets the packets back when the viewer closes.
 The QLC+ launcher on the desktop does that itself. While a viewer is open the answer is `live: false`.
 
-## `bk_scenes.py`: wall-songs starts the colour scenes (#49)
+## `bk_scenes.py`: wall-songs starts the colour scenes and gives the tempo (#49, #56)
 
 Runs on songs-snv as the scheduled task `BK scenes API` (`tools/install_bk_scenes.ps1`), only for programs on
-the same computer. Needs the BlinderKitten build with `bk-patch/0009`.
+the same computer. Needs the BlinderKitten build with `bk-patch/0009`, for the tempo `0010`.
 
 ```
 GET  http://127.0.0.1:42011/api/scenes  {"scenes": [{"id": "scene-03", "name": "...", "base": [0, 1, 0], "effect": [0, 1, 0.8]}]}
-GET  http://127.0.0.1:42011/api/scene   {"id": "scene-03", "name": "...", "by": "wall-songs", "since": "...", "enabled": true}
+GET  http://127.0.0.1:42011/api/scene   {"id": "scene-03", "name": "...", "by": "wall-songs", "since": "...", "enabled": true,
+                                         "tempo": {"bpm": 128.0, "by": "wall-songs"}}
 POST http://127.0.0.1:42011/api/scene   {"id": "scene-03", "fade_s": 2.5}  ->  {"taken": true}
+POST http://127.0.0.1:42011/api/tempo   {"bpm": 128.0, "beat_in_s": 0.31}  ->  {"taken": true}
 ```
 
 `taken` is false with a `reason`: `off` (the operators locked it with the button "Farby iba rucne", cuelist 13;
 the lock holds over a restart of BlinderKitten until they press it again),
 `unknown scene`, `blinderkitten not ready`. A GET answers 503 while BlinderKitten is not ready. POST needs no more
 than the two fields; `fade_s` is 0 to 10. A new scene is offered once its cue has a free `scene-NN` in "Cue text".
+
+The tempo goes to everything the tap button of the operators taps. `beat_in_s` (0 to 10) is the time from the call to
+a beat, which becomes beat 1; without it the pace changes and the beat stays. A tap by hand afterwards wins until the
+next call. The lock holds for the tempo too.
 
 ## Tests
 

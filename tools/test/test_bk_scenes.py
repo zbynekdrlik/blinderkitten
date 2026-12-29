@@ -37,6 +37,10 @@ class FakeBk:
         self.slow = 0       # seconds a reading takes
         self.has_lock, self.lock_text = True, b.LOCK_TEXT
         self.key = 0
+        self.bpm, self.changes, self.given, self.knows_tempo = None, 0, [], True
+
+    def tap(self, bpm):
+        self.bpm, self.changes = bpm, self.changes + 1
 
     def connect(self):
         if not self.up:
@@ -51,6 +55,7 @@ class FakeBk:
     def restart(self):
         """a new process: old sessions, running cuelists and the lock are gone"""
         self.session, self.run, self.running, self.locked, self.up = self.session + 1, self.run + 1, 1.0, False, True
+        self.bpm, self.changes = None, 0
 
     def go(self, number):
         self.running, self.go_at = number, self.go_at + 1
@@ -69,6 +74,14 @@ class Session:
             error.status = 401 if self.key != self.bk.key else 404
             raise error
         time.sleep(self.bk.slow)
+        if tool == "bk_tempo":
+            if not self.bk.knows_tempo:
+                raise bk_mcp.McpError("Unknown tool: bk_tempo")
+            if "bpm" in a:
+                assert 0 < a["within"] <= b.START_WITHIN_S
+                self.bk.tap(a["bpm"])
+                self.bk.given.append(a)
+            return {"bpm": self.bk.bpm, "changes": self.bk.changes, "run": self.bk.run}
         if a["cuelist"] == b.LOCK and not self.bk.has_lock:
             raise bk_mcp.McpError("bk_cues: No cuelist 13")
         if a["cuelist"] == b.LOCK:
@@ -151,14 +164,15 @@ def test_the_id_follows_a_scene_that_was_sorted_and_renamed(ask, bk):
 def test_state_tells_wall_songs_from_a_hand(ask, bk):
     ask("/api/scene", {"id": "scene-06", "fade_s": 1})
     want = {"id": "scene-06", "name": "jantarova", "by": "wall-songs", "since": "1970-01-12T13:46:35.000+00:00",
-            "enabled": True}
+            "enabled": True, "tempo": None}
     assert ask("/api/scene") == (200, want)
     bk.go(2.0)  # the operator presses the same scene
     assert ask("/api/scene")[1]["by"] == "hand"
     bk.go(4.0)
     assert ask("/api/scene")[1] == {**want, "id": None, "name": "nova", "by": "hand"}
     bk.running = None
-    assert ask("/api/scene")[1] == {"id": None, "name": None, "by": None, "since": None, "enabled": True}
+    assert ask("/api/scene")[1] == {"id": None, "name": None, "by": None, "since": None, "enabled": True,
+                                   "tempo": None}
 
 
 def test_locked_by_the_operators(ask, bk):
@@ -354,3 +368,62 @@ def test_bk_that_answers_again_is_logged(ask, bk, caplog):
     bk.restart()
     ask("/api/scene", ORDER)
     assert "BK answers again" in caplog.text
+
+
+TEMPO = {"bpm": 128.0, "beat_in_s": 0.31}
+
+
+def test_a_tempo_goes_to_what_the_tap_button_taps(ask, bk):
+    assert ask("/api/tempo", TEMPO) == (200, {"taken": True})
+    given = bk.given[0]
+    assert given["bpm"] == 128 and 0.2 < given["beatIn"] <= 0.31  # less by the time it took to get there
+    assert (given["effects"][0], given["effects"][-1]) == (31, 66)
+    assert (given["cuelists"][0], given["cuelists"][-1]) == (41, 80)
+    assert bk.started == []
+
+
+def test_a_tempo_without_the_beat(ask, bk):
+    assert ask("/api/tempo", {"bpm": 90})[1] == {"taken": True}
+    assert ask("/api/tempo", {"bpm": 90, "beat_in_s": None})[1] == {"taken": True}
+    assert all("beatIn" not in g for g in bk.given)
+
+
+def test_the_state_tells_whose_tempo_it_is(ask, bk):
+    ask("/api/tempo", TEMPO)
+    assert ask("/api/scene")[1]["tempo"] == {"bpm": 128, "by": "wall-songs"}
+    bk.tap(126.4321)
+    assert ask("/api/scene")[1]["tempo"] == {"bpm": 126.43, "by": "hand"}
+    ask("/api/tempo", TEMPO)  # the next song
+    assert ask("/api/scene")[1]["tempo"]["by"] == "wall-songs"
+    bk.restart()
+    assert ask("/api/scene")[1]["tempo"] is None
+
+
+def test_the_lock_holds_for_the_tempo(ask, bk):
+    bk.locked = True
+    assert ask("/api/tempo", TEMPO)[1] == {"taken": False, "reason": "off"}
+    assert bk.given == []
+
+
+@pytest.mark.parametrize("body", [b"", [], {}, {"bpm": "128"}, {"bpm": True}, {"bpm": 29}, {"bpm": 301},
+                                  b'{"bpm": NaN}', {"bpm": 128, "beat_in_s": -0.1}, {"bpm": 128, "beat_in_s": 11},
+                                  {"bpm": 128, "beat_in_s": "0"}])
+def test_bad_tempos_change_nothing(ask, bk, body):
+    assert ask("/api/tempo", body)[0] == 400
+    assert bk.given == []
+
+
+def test_a_tempo_for_a_closed_or_slow_bk_is_forgotten(ask, bk):
+    bk.up = False
+    assert ask("/api/tempo", TEMPO) == (200, NOT_READY)
+    bk.restart()
+    bk.slow = b.START_WITHIN_S * 1.1
+    assert ask("/api/tempo", TEMPO)[1] == NOT_READY
+    assert bk.given == []
+
+
+def test_an_older_bk_keeps_its_scenes(ask, bk):
+    bk.knows_tempo = False
+    assert ask("/api/tempo", TEMPO)[1] == NOT_READY
+    assert ask("/api/scene", ORDER)[1] == {"taken": True}
+    assert ask("/api/scene")[1]["tempo"] is None and ask("/api/scene")[1]["id"] == "scene-06"
