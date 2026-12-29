@@ -38,6 +38,7 @@ class FakeBk:
         self.has_lock, self.lock_text = True, b.LOCK_TEXT
         self.key = 0
         self.bpm, self.changes, self.given, self.knows_tempo = None, 0, [], True
+        self.tempo_breaks = False
 
     def tap(self, bpm):
         self.bpm, self.changes = bpm, self.changes + 1
@@ -77,6 +78,8 @@ class Session:
         if tool == "bk_tempo":
             if not self.bk.knows_tempo:
                 raise bk_mcp.McpError("Unknown tool: bk_tempo")
+            if self.bk.tempo_breaks:
+                raise TimeoutError("timed out")
             if "bpm" in a:
                 assert 0 < a["within"] <= b.START_WITHIN_S
                 self.bk.tap(a["bpm"])
@@ -407,7 +410,7 @@ def test_the_lock_holds_for_the_tempo(ask, bk):
 
 @pytest.mark.parametrize("body", [b"", [], {}, {"bpm": "128"}, {"bpm": True}, {"bpm": 29}, {"bpm": 301},
                                   b'{"bpm": NaN}', {"bpm": 128, "beat_in_s": -0.1}, {"bpm": 128, "beat_in_s": 11},
-                                  {"bpm": 128, "beat_in_s": "0"}])
+                                  {"bpm": 128, "beat_in_s": "0"}, {"bpm": 10 ** 400}])
 def test_bad_tempos_change_nothing(ask, bk, body):
     assert ask("/api/tempo", body)[0] == 400
     assert bk.given == []
@@ -425,5 +428,12 @@ def test_a_tempo_for_a_closed_or_slow_bk_is_forgotten(ask, bk):
 def test_an_older_bk_keeps_its_scenes(ask, bk):
     bk.knows_tempo = False
     assert ask("/api/tempo", TEMPO)[1] == NOT_READY
+    assert ask("/api/scenes")[0] == 200  # it answers, so nobody has to wait for it
     assert ask("/api/scene", ORDER)[1] == {"taken": True}
     assert ask("/api/scene")[1]["tempo"] is None and ask("/api/scene")[1]["id"] == "scene-06"
+
+
+def test_a_tempo_that_cannot_be_read_is_not_told_as_none(ask, bk):
+    assert ask("/api/tempo", TEMPO)[1] == {"taken": True}
+    bk.tempo_breaks = True
+    assert ask("/api/scene")[0] == 503
