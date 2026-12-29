@@ -248,6 +248,8 @@ def test_step_times_keeps_steps_apart_that_share_no_channel():
 def test_step_count_limits():
     assert r.step_count_ok(49, 50, True) and r.step_count_ok(51, 50, True)
     assert not r.step_count_ok(48, 50, True) and not r.step_count_ok(52, 50, True)
+    assert r.step_count_ok(49, 50.02, True) and r.step_count_ok(51, 49.98, True)  # the tempo is not exactly 120
+    assert not r.step_count_ok(48, 50.02, True) and not r.step_count_ok(52, 49.98, True)
     assert r.step_count_ok(560, 575, False) and r.step_count_ok(580, 575, False)
     assert not r.step_count_ok(550, 575, False) and not r.step_count_ok(585, 575, False)
 

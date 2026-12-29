@@ -998,9 +998,12 @@ def step_times(frames, channels=10, jump=5):
 
 
 def step_count_ok(count, wanted, long):
-    """Long steps: one more or less. Quick steps: two within one frame are not seen, so 3 % may be missing
+    """Long steps: one more or less than the whole number, because the 25 s may begin or end on a step (52558189877:
+    49 steps at 120.0x per minute, wanted 50.0x); one lost in between is a gap, see chase_check. Quick steps: two within one frame are not seen, so 3 % may be missing
     (measured 0.1 to 1.9 %; the code that lost beat lines missed 4.4 %), but only 1 % too many."""
-    return wanted - (1 if long else 0.03 * wanted) <= count <= wanted + max(1, 0.01 * wanted)
+    if long:
+        return abs(count - round(wanted)) <= 1
+    return wanted - 0.03 * wanted <= count <= wanted + max(1, 0.01 * wanted)
 
 
 def on_the_beat(off, late):
@@ -1077,10 +1080,14 @@ def chase_check(exe, show, per_tap, given=False, cuelist=78, tap_every=0.5, taps
         if long:
             print(f"CHASE: {sum(x * beat > late for x in off)} steps more than {late * 1000:.0f} ms late, "
                   f"the latest {max(off) * beat * 1000:.0f} ms", flush=True)
+            gaps = [b - a for a, b in itertools.pairwise(steps)] or [0.0]
+            print(f"CHASE: from step to step {min(gaps):.3f} to {max(gaps):.3f} s, wanted {beat:.3f}", flush=True)
         if not step_count_ok(len(steps), run / beat, long):
             raise SystemExit("the chaser does not make the tapped number of steps")
-        if long and any(b - a < beat / 2 for a, b in itertools.pairwise(steps)):
+        if long and min(gaps) < beat / 2:
             raise SystemExit("a step is followed by another one at once")
+        if long and max(gaps) > 1.5 * beat:
+            raise SystemExit("a step is missing")
         if long and not on_the_beat([x * beat for x in off], late):
             raise SystemExit("the steps are not on the tapped beat")
         return 0
