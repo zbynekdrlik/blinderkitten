@@ -1004,10 +1004,11 @@ def step_count_ok(count, wanted, long):
 
 
 def on_the_beat(off, late):
-    """off: seconds every step came after (or before) its beat. One step in 20 may be up to twice as late: a busy
-    computer holds one packet back now and then (52544828585: a step at 75 ms, at most 55 in the other four fifths, with a
-    chaser that did not change). A chaser that runs beside the beat is off with most of its steps (#36)."""
-    return sum(abs(x) > late for x in off) <= len(off) // 20 and max(map(abs, off)) <= 2 * late
+    """off: seconds every step came after its beat (negative: before). One step in 20 may come up to twice as late:
+    a busy computer holds a packet back now and then (52544828585: 75 ms in one fifth of the time, at most 55 in the
+    others, with a chaser that did not change); nothing makes a packet early. A chaser that runs beside the beat is
+    off with most of its steps (#36)."""
+    return sum(x > late for x in off) <= len(off) // 20 and max(off) <= 2 * late and min(off) >= -late
 
 
 def chase_check(exe, show, per_tap, given=False, cuelist=78, tap_every=0.5, taps=9, late=0.065, run=25.0):
@@ -1040,7 +1041,8 @@ def chase_check(exe, show, per_tap, given=False, cuelist=78, tap_every=0.5, taps
         tapped, first = [], time.perf_counter()
         if given:
             client.call("bk_tempo", {"bpm": 60 / tap_every, "beatIn": 0.31, "cuelists": [cuelist]})
-            tapped, taps = [(first + time.perf_counter()) / 2 + 0.31], 1  # BK counts from the arrival of the call
+            tapped, taps = [first + 0.31], 1  # BK counts from the arrival of the call
+            print(f"CHASE: the call took {(time.perf_counter() - first) * 1000:.0f} ms", flush=True)
         for n in range(0 if given else taps):
             while time.perf_counter() < first + n * tap_every:
                 time.sleep(0.002)
@@ -1072,6 +1074,9 @@ def chase_check(exe, show, per_tap, given=False, cuelist=78, tap_every=0.5, taps
         print("CHASE: off the beat, in beats, for every fifth of the time: "
               + ", ".join(f"{min(p):+.2f}..{max(p):+.2f}" for p in parts), flush=True)
         long = beat > 2 * late
+        if long:
+            print(f"CHASE: {sum(x * beat > late for x in off)} steps more than {late * 1000:.0f} ms late, "
+                  f"the latest {max(off) * beat * 1000:.0f} ms", flush=True)
         if not step_count_ok(len(steps), run / beat, long):
             raise SystemExit("the chaser does not make the tapped number of steps")
         if long and any(b - a < beat / 2 for a, b in itertools.pairwise(steps)):

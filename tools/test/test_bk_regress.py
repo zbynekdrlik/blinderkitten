@@ -261,6 +261,7 @@ def test_one_late_step_is_no_chaser_beside_the_beat():
     assert not r.on_the_beat([0.075, *good[:18]], 0.065)      # too few steps to excuse one
     slides = [((i / 50 - 0.29 + 0.5) % 1.0 - 0.5) * 0.5 for i in range(50)]
     assert not r.on_the_beat(slides, 0.065)                   # 51083795034: the chaser before #36
+    assert not r.on_the_beat([*good[:-1], -0.07], 0.065)      # too early: no packet does that
     assert not r.on_the_beat([0.08] * 50, 0.065)              # in time, but beside the beat
 
 
