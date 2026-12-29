@@ -24,7 +24,6 @@ import http.client
 import json
 import logging
 import logging.handlers
-import math
 import os
 import re
 import socket
@@ -36,7 +35,7 @@ from http.server import BaseHTTPRequestHandler
 import bk_mcp
 from bk_lights import RGB_OF, Server
 
-VERSION = "1.1.0"
+VERSION = "1.1.1"
 PORT = 42011
 BK_PORT = 42002   # BK's MCP server, the default of bk_mcp.Client
 SCENES = 11       # cuelist Farby
@@ -65,14 +64,17 @@ class TooLate(NotReady):
     """BK answers, but this caller cannot be served in time"""
 
 
+class UnknownTool(NotReady):
+    """BK answers, but it is an older one without this tool"""
+
+
 class BadRequest(Exception):
     pass
 
 
 def number(order, name, least, most):
     value = order.get(name)
-    if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value) \
-            or not least <= value <= most:
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not least <= value <= most:
         raise BadRequest(f"{name} must be a number from {least:g} to {most:g}")
     return value
 
@@ -144,7 +146,7 @@ class Bk:
             self.client = self.connect()
             return self.client.call(tool, arguments)
         except bk_mcp.McpError as e:
-            raise NotReady(str(e)) from e
+            raise (UnknownTool if "Unknown tool" in str(e) else NotReady)(str(e)) from e
         except (OSError, ValueError, http.client.HTTPException) as e:
             self.client = None
             raise NotReady(str(e) or type(e).__name__) from e
@@ -204,7 +206,7 @@ class Scenes:
             if self.failed:
                 log.info("BK answers again")
             self.failed = None
-        except TooLate:
+        except (TooLate, UnknownTool):
             raise
         except NotReady as e:
             if not self.failed or self.failed[1] != str(e):
@@ -270,7 +272,7 @@ class Scenes:
         """The tempo of the lights; None = not given or tapped yet, or a BK before 0010, whose scenes still work."""
         try:
             now = self.bk.call("bk_tempo")
-        except NotReady:
+        except UnknownTool:
             return None
         if now["bpm"] is None:
             return None

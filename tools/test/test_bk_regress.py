@@ -240,6 +240,15 @@ def test_step_times_counts_a_step_split_over_two_frames_once():
     assert r.step_times([(0.0, a), (0.5, b), (0.525, a)]) == [0.5, 0.525]
 
 
+def test_step_times_joins_a_half_that_comes_late_when_steps_are_long():
+    a, b = bytes([0] * 40), bytes([90] * 40)
+    split = bytes([90] * 22 + [0] * 18)
+    held = [(0.0, a), (0.5, split), (0.55, split), (0.6, b), (1.0, a)]
+    assert r.step_times(held, split=0.13) == [0.5, 1.0]
+    assert r.step_times(held) == [0.5, 0.6, 1.0]
+    assert r.step_times([(0.0, a), (0.5, b), (0.6, a)], split=0.13) == [0.5, 0.6]  # a rushed step moves the same ones
+
+
 def test_step_times_keeps_steps_apart_that_share_no_channel():
     a, b, c = bytes([0] * 40), bytes([90] * 20 + [0] * 20), bytes([90] * 40)
     assert r.step_times([(0.0, a), (0.5, b), (1.0, c)]) == [0.5, 1.0]
@@ -248,8 +257,23 @@ def test_step_times_keeps_steps_apart_that_share_no_channel():
 def test_step_count_limits():
     assert r.step_count_ok(49, 50, True) and r.step_count_ok(51, 50, True)
     assert not r.step_count_ok(48, 50, True) and not r.step_count_ok(52, 50, True)
+    assert r.step_count_ok(49, 50.02, True) and r.step_count_ok(51, 49.98, True)  # the tempo is not exactly 120
+    assert not r.step_count_ok(48, 50.02, True) and not r.step_count_ok(52, 49.98, True)
     assert r.step_count_ok(560, 575, False) and r.step_count_ok(580, 575, False)
     assert not r.step_count_ok(550, 575, False) and not r.step_count_ok(585, 575, False)
+
+
+def test_one_late_step_is_no_chaser_beside_the_beat():
+    good = [0.03, 0.05, 0.02, 0.045, 0.055] * 10
+    assert r.on_the_beat(good, 0.065)
+    assert r.on_the_beat([*good[:-1], 0.075], 0.065)          # 52544828585, a chaser that did not change
+    assert not r.on_the_beat([*good[:-1], 0.14], 0.065)       # more than a held back packet
+    assert not r.on_the_beat([*good[:-3], 0.07, 0.07, 0.07], 0.065)
+    assert not r.on_the_beat([0.075, *good[:18]], 0.065)      # too few steps to excuse one
+    slides = [((i / 50 - 0.29 + 0.5) % 1.0 - 0.5) * 0.5 for i in range(50)]
+    assert not r.on_the_beat(slides, 0.065)                   # 51083795034: the chaser before #36
+    assert not r.on_the_beat([*good[:-1], -0.07], 0.065)      # too early: no packet does that
+    assert not r.on_the_beat([0.08] * 50, 0.065)              # in time, but beside the beat
 
 
 def test_crossfade_goes_straight_or_strays():
