@@ -980,16 +980,16 @@ def glide_check(exe, show, ids=(202, 205), beats=4.0, beat=0.5, taps=9, tol=0.06
         proc.wait()
 
 
-def step_times(frames, channels=10, jump=5):
+def step_times(frames, channels=10, jump=5, split=0.04):
     """Times of the steps of a chaser. frames: [(time, dmx)] of one universe; a step changes many
     channels by more than jump at once. BK sends while it still computes, so a step can spread over two
-    frames: a change within 40 ms of another one that moves none of the same channels is the rest of it."""
+    frames: a change within split seconds of another one that moves none of the same channels is the rest of it."""
     out, before = [], set()
     for (_, a), (t, b) in itertools.pairwise(frames):
         moved = {i for i, (x, y) in enumerate(zip(a, b)) if abs(x - y) > jump}
         if len(moved) < channels:
-            before = set()
-        elif before and t - out[-1] < 0.04 and not moved & before:
+            continue
+        if out and t - out[-1] < split and not moved & before:
             before |= moved
         else:
             out.append(t)
@@ -1043,9 +1043,14 @@ def chase_check(exe, show, per_tap, given=False, cuelist=78, tap_every=0.5, taps
         collect(socks, 1.3)
         tapped, first = [], time.perf_counter()
         if given:
-            client.call("bk_tempo", {"bpm": 60 / tap_every, "beatIn": 0.31, "cuelists": [cuelist]})
-            tapped, taps = [first + 0.31], 1  # BK counts from the arrival of the call
-            print(f"CHASE: the call took {(time.perf_counter() - first) * 1000:.0f} ms", flush=True)
+            for _ in range(5):  # BK counts from the arrival of the call; a held up one would shift every step
+                first = time.perf_counter()
+                client.call("bk_tempo", {"bpm": 60 / tap_every, "beatIn": 0.31, "cuelists": [cuelist]})
+                took = time.perf_counter() - first
+                print(f"CHASE: the call took {took * 1000:.0f} ms", flush=True)
+                if took < 0.02:
+                    break
+            tapped, taps = [first + 0.31], 1
         for n in range(0 if given else taps):
             while time.perf_counter() < first + n * tap_every:
                 time.sleep(0.002)
@@ -1058,11 +1063,13 @@ def chase_check(exe, show, per_tap, given=False, cuelist=78, tap_every=0.5, taps
         while time.perf_counter() < end:
             for port, uni, dmx in collect(socks, 0.005):
                 frames.setdefault((port, uni), []).append((time.perf_counter(), dmx))
-        steps = max((step_times(f) for f in frames.values()), key=len)
+        # with long steps the second half of one may come as late as a late step; a real second one moves the same channels
+        split = 2 * late if beat > 4 * late else 0.04
+        steps = max((step_times(f, split=split) for f in frames.values()), key=len)
         speed = children(client, options)["Speed"]["value"]
-        # The taps of this check are uneven by some ms, so the tempo BK takes from them is not exactly the
-        # intended one, and the steps are measured against the tempo BK took, from the middle of the taps on.
-        if abs(speed * beat / 60 - 1) > 0.005:
+        # The taps of this check are uneven by some ms (10 ms make up to 1 %), so the tempo BK takes from them is not
+        # exactly the intended one, a given one is; and the steps are measured against the tempo BK took, from the middle of the taps on.
+        if abs(speed * beat / 60 - 1) > (0.005 if given else 0.015):
             raise SystemExit(f"tapped {60 / beat:.1f} steps per minute, BK took {speed:.1f}")
         beat = 60 / speed
         lead = (taps - 1) / 2 * per_tap  # steps from the first tap to the middle one

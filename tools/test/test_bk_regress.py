@@ -240,6 +240,15 @@ def test_step_times_counts_a_step_split_over_two_frames_once():
     assert r.step_times([(0.0, a), (0.5, b), (0.525, a)]) == [0.5, 0.525]
 
 
+def test_step_times_joins_a_half_that_comes_late_when_steps_are_long():
+    a, b = bytes([0] * 40), bytes([90] * 40)
+    split = bytes([90] * 22 + [0] * 18)
+    held = [(0.0, a), (0.5, split), (0.55, split), (0.6, b), (1.0, a)]
+    assert r.step_times(held, split=0.13) == [0.5, 1.0]
+    assert r.step_times(held) == [0.5, 0.6, 1.0]
+    assert r.step_times([(0.0, a), (0.5, b), (0.6, a)], split=0.13) == [0.5, 0.6]  # a rushed step moves the same ones
+
+
 def test_step_times_keeps_steps_apart_that_share_no_channel():
     a, b, c = bytes([0] * 40), bytes([90] * 20 + [0] * 20), bytes([90] * 40)
     assert r.step_times([(0.0, a), (0.5, b), (1.0, c)]) == [0.5, 1.0]
