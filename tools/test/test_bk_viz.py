@@ -149,7 +149,7 @@ def test_two_copies_that_have_one_name_already_get_two(tmp_path):
 
 
 @pytest.mark.parametrize("name, address", [("LED BAR 1-4", "ledBAR1_4"), ("Art-Net SNV", "art_NetSNV"), ("a.b", "ab"),
-                                           ("PAR #2", "par#2"), ("2 x", "2X"), ("PP PORT 4", "ppPORT4")])
+                                           ("PAR #2", "par#2"), ("PAR 1/2", "par1_2"), ("2 x", "2X"), ("PP PORT 4", "ppPORT4")])
 def test_the_address_of_a_name_is_the_one_bk_makes(name, address):
     """StringUtil::toShortName of OrganicUI."""
     assert v.short_name(name) == address
