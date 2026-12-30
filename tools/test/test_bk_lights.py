@@ -115,6 +115,80 @@ def test_poprad_has_its_own_zones(tmp_path):
     assert got["zones"]["spots"]["strength"] == pytest.approx(0.125, abs=0.001)  # one of four at half
 
 
+def wired(main, bars):
+    """The show with its copies: main and bars name the interface each output is passed on to."""
+    d = show()
+    d["interfaces"]["items"] = [artnet("HLAVNE SVETLA", main), artnet("LED BAR", bars),
+                                *[artnet(f"viz{u}") for u in (1, 2)]]
+    for u in (1, 2):
+        d["interfaces"]["items"][1 + u]["containers"]["sACN"] = {
+            "parameters": [{"value": u, "controlAddress": "/universe"}]}
+    return d
+
+
+def test_an_output_is_read_where_the_show_sends_its_copy():
+    """Poprad since 30.12.2026 (#59): the main output goes into the other one, and only that one has a copy."""
+    zones = b.load_zones(wired("/interfaces/ledBAR", "/interfaces/viz2"))
+    assert {fx["universe"] for z in zones.values() for fx in z["lights"]} == {2}
+    zones = b.load_zones(wired("/interfaces/viz2", "/interfaces/viz1"))
+    assert {fx["universe"] for fx in zones["pastor"]["lights"]} == {2}
+    assert {fx["universe"] for fx in zones["background_bars"]["lights"]} == {1}
+
+
+@pytest.mark.parametrize("main", [None, "/interfaces/hlavneSVETLA"])
+def test_an_output_without_a_copy_is_a_problem_not_old_values(main):
+    with pytest.raises(ValueError, match="zone pastor.*no copy"):
+        b.load_zones(wired(main, "/interfaces/viz2"))
+
+
+def test_a_copy_that_is_switched_off_counts_as_none():
+    d = wired("/interfaces/viz1", "/interfaces/viz2")
+    d["interfaces"]["items"][0]["containers"]["pass_through"]["parameters"][0]["enabled"] = False
+    with pytest.raises(ValueError, match="no copy"):
+        b.load_zones(d)
+
+
+def switch_off(d, name):
+    item = next(i for i in d["interfaces"]["items"] if i["niceName"] == name)
+    item["parameters"].append({"value": False, "controlAddress": "/enabled"})
+    return d
+
+
+@pytest.mark.parametrize("off", ["HLAVNE SVETLA", "LED BAR", "viz2"])
+def test_an_interface_that_is_switched_off_passes_nothing_on(off):
+    with pytest.raises(ValueError, match="no copy"):
+        b.load_zones(switch_off(wired("/interfaces/ledBAR", "/interfaces/viz2"), off))
+
+
+def test_a_copy_to_a_switched_off_interface_leaves_the_other_one():
+    d = switch_off(wired("/interfaces/viz1", "/interfaces/viz2"), "viz1")
+    d["interfaces"]["items"][0]["containers"]["pass_through"]["parameters"].append(
+        {"value": "/interfaces/viz2", "controlAddress": "/outputUniverse1", "enabled": True})
+    assert {fx["universe"] for fx in b.load_zones(d)["pastor"]["lights"]} == {2}
+
+
+def test_an_output_of_no_zone_needs_no_copy():
+    d = wired("/interfaces/viz1", "/interfaces/viz2")
+    d["interfaces"]["items"].append(artnet("GOVEE"))
+    d["fixture"]["items"].append(fixture(201, "Lamp", "/par", "/govee", 1))
+    assert set(b.load_zones(d)) == set(b.ZONES)
+
+
+def test_a_saved_show_that_lost_its_copy_has_no_values(tmp_path):
+    """Not the old ones as live: that is what the grader in Poprad read on 30.12.2026."""
+    import os
+    path = tmp_path / "a.olga"
+    path.write_text(json.dumps(wired("/interfaces/viz1", "/interfaces/viz2")), encoding="utf-8")
+    s, f = b.Lights(None, "x"), b.ShowFile(str(path), titles=lambda: [])
+    f.poll(s)
+    assert s.problem is None and s.zones
+    path.write_text(json.dumps(wired(None, "/interfaces/viz2")), encoding="utf-8")
+    os.utime(path, (5, 5))
+    f.poll(s)
+    f.poll(s)
+    assert "no copy" in s.problem and not s.zones
+
+
 def test_a_show_of_the_other_city_is_a_problem_not_a_wrong_zone():
     with pytest.raises(ValueError):
         b.load_zones(poprad_show())

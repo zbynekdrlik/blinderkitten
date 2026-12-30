@@ -49,7 +49,7 @@ def artnet(name, thru=None):
     item = {"parameters": [{"value": "Art-Net", "controlAddress": "/dmxType"}], "niceName": name, "type": "DMX",
             "containers": {"pass_through": {}, "artNet": {}}}
     if thru:
-        item["containers"]["pass_through"]["parameters"] = [v.target("/outputUniverse", thru)]
+        item["containers"]["pass_through"]["parameters"] = [v.target(0, thru)]
     return item
 
 
@@ -121,11 +121,45 @@ def test_bk_copy_passes_each_universe_to_its_sacn_interface(tmp_path):
     assert sacn == {"/universe": 2, "/multicast": False, "/remoteHost": "127.0.0.1", "/remotePort": 5568}
 
 
+def reload(d):
+    """BlinderKitten's save and load: the address comes from the nice name, of two equal ones the last stays."""
+    for i in d["interfaces"]["items"]:
+        ps = i.get("containers", {}).get("pass_through", {}).get("parameters", [])
+        by_name = {p["niceName"]: p for p in ps}
+        if ps:
+            i["containers"]["pass_through"]["parameters"] = list(by_name.values())
+    return d
+
+
+def test_the_operators_own_copy_survives_a_restart_of_bk(tmp_path):
+    """Poprad, 30.12.2026 (#59): our second pass-through had the same name and took the place of the first."""
+    d, _, _ = run(tmp_path, show())
+    main = iface(reload(d), "HLAVNE SVETLA")["containers"]["pass_through"]["parameters"]
+    assert [(t["niceName"], t["value"]) for t in main] == \
+        [("Output Universe", "/interfaces/artnet221Uni0"), ("Output Universe 1", "/interfaces/viz1")]
+
+
+def test_two_copies_that_have_one_name_already_get_two(tmp_path):
+    d = show()
+    old = [v.target(0, "/interfaces/artnet221Uni0"), v.target(0, "/interfaces/snv02")]
+    iface(d, "HLAVNE SVETLA")["containers"]["pass_through"]["parameters"] = old
+    d, _, _ = run(tmp_path, d)
+    main = iface(reload(d), "HLAVNE SVETLA")["containers"]["pass_through"]["parameters"]
+    assert [t["value"] for t in main] == ["/interfaces/artnet221Uni0", "/interfaces/snv02", "/interfaces/viz1"]
+
+
+@pytest.mark.parametrize("name, address", [("LED BAR 1-4", "ledBAR1_4"), ("Art-Net SNV", "art_NetSNV"), ("a.b", "ab"),
+                                           ("PAR #2", "par#2"), ("PAR 1/2", "par1_2"), ("2 x", "2X"), ("PP PORT 4", "ppPORT4")])
+def test_the_address_of_a_name_is_the_one_bk_makes(name, address):
+    """StringUtil::toShortName of OrganicUI."""
+    assert v.short_name(name) == address
+
+
 def test_rerun_replaces_old_qlc_and_viz_interfaces(tmp_path):
     d, _, _ = run(tmp_path, show())
     d["interfaces"]["items"].append({"niceName": "qlc1", "type": "DMX", "containers": {}})
     iface(d, "LED BAR 1-4")["containers"]["pass_through"]["parameters"].append(
-        v.target("/outputUniverse1", "/interfaces/qlc2"))
+        v.target(1, "/interfaces/qlc2"))
     d2, _, _ = run(tmp_path, d)
     names = [i["niceName"] for i in d2["interfaces"]["items"]]
     assert names == ["HLAVNE SVETLA", "APC mini", "LED BAR 1-4", "artnet 221 uni 0", "viz1", "viz2"]

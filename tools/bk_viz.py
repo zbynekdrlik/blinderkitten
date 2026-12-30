@@ -41,12 +41,15 @@ def val(item, addr):
     return None
 
 
+ACCENTS = str.maketrans("âéèêàôçü", "aeeeaocu")
+
+
 def short_name(name):
-    """OrganicUI's control address for a nice name ("LED BAR 1-4" -> "ledBAR1_4")."""
-    words = name.split()
-    first = words[0].lower() if words[0].isupper() else words[0][0].lower() + words[0][1:]
-    s = first + "".join(w[0].upper() + w[1:] for w in words[1:])
-    return re.sub(r"[^A-Za-z0-9]", "_", s)
+    """The control address BK makes of a nice name (OrganicUI's StringUtil::toShortName): "LED BAR 1-4" -> "ledBAR1_4"."""
+    s = re.sub(r"[^A-Za-z0-9_# ]", "", re.sub(r"[-+()/\[\]{}<>^'@*$~\"]", "_", name).translate(ACCENTS))
+    words = s.split()
+    first = words[0].lower() if words[0].upper() == words[0] else words[0][0].lower() + words[0][1:]
+    return first + "".join(w[0].upper() + w[1:] for w in words[1:])
 
 
 # ---------------------------------------------------------------- BK patch
@@ -226,11 +229,26 @@ def viewer_patch(patch, types, unis):
 
 # ---------------------------------------------------------------- BK: send to the viewer
 
-def target(addr, value):
-    return {"value": value, "controlAddress": addr, "enabled": True, "type": "Target",
-            "niceName": "Output Universe", "customizable": False, "removable": True,
+def target(n, value):
+    """The n-th pass-through of an interface."""
+    return {"value": value, "controlAddress": f"/outputUniverse{n or ''}", "enabled": True, "type": "Target",
+            "niceName": f"Output Universe {n}" if n else "Output Universe", "customizable": False, "removable": True,
             "description": "Target module to send the raw data to", "hideInEditor": False,
             "feedbackOnly": False}
+
+
+def with_copy(ps, value):
+    """The pass-throughs of an interface and one more, each with its own name. BK makes the address from the
+    name when it saves: two of one name are one after the next load, and the operator's own output is lost (#59)."""
+    out, taken = [], set()
+    for q in [*ps, target(0, value)]:
+        if q.get("niceName") in taken:
+            n = next(i for i in range(1, len(ps) + 2) if f"Output Universe {i}" not in
+                     taken | {p.get("niceName") for p in ps})
+            q = {**q, **{k: target(n, value)[k] for k in ("niceName", "controlAddress")}}
+        taken.add(q.get("niceName"))
+        out.append(q)
+    return out
 
 
 def add_sacn(d, unis):
@@ -242,8 +260,7 @@ def add_sacn(d, unis):
               if not str(q.get("value", "")).startswith(tuple(f"/interfaces/{p}" for p in VIZ_PREFIXES))]
         key = "/" + short_name(itf["niceName"])
         if key in unis:
-            suffix = str(len(ps)) if ps else ""
-            ps.append(target(f"/outputUniverse{suffix}", f"/interfaces/{VIZ_PREFIX}{unis[key]}"))
+            ps = with_copy(ps, f"/interfaces/{VIZ_PREFIX}{unis[key]}")
         if ps:
             thru["parameters"] = ps
         else:

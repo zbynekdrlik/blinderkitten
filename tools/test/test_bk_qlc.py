@@ -47,7 +47,7 @@ def artnet(name, thru=None):
     item = {"parameters": [{"value": "Art-Net", "controlAddress": "/dmxType"}], "niceName": name, "type": "DMX",
             "containers": {"pass_through": {}, "artNet": {}}}
     if thru:
-        item["containers"]["pass_through"]["parameters"] = [q.target("/outputUniverse", thru)]
+        item["containers"]["pass_through"]["parameters"] = [q.target(0, thru)]
     return item
 
 
@@ -135,6 +135,13 @@ def test_bk_copy_passes_each_universe_to_its_sacn_interface(tmp_path):
     sacn = {p["controlAddress"]: p["value"] for p in iface(d, "qlc2")["containers"]["sACN"]["parameters"]}
     assert sacn == {"/universe": 2, "/multicast": False, "/remoteHost": "127.0.0.1", "/remotePort": 5568}
     assert iface(d, "qlc1")["parameters"][1]["value"] == "sACN"
+
+
+def test_a_second_copy_has_its_own_name(tmp_path):
+    """BlinderKitten keeps only the last of two pass-throughs with the same nice name (#59)."""
+    d, _, _ = run(tmp_path, show())
+    main = iface(d, "HLAVNE SVETLA")["containers"]["pass_through"]["parameters"]
+    assert [t["niceName"] for t in main] == ["Output Universe", "Output Universe 1"]
 
 
 def test_rerun_does_not_duplicate(tmp_path):

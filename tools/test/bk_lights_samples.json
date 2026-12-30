@@ -1,6 +1,6 @@
 {
  "sermon": {
-  "version": "1.1.0",
+  "version": "1.2.0",
   "now": "2026-12-27T17:00:03.975+00:00",
   "live": true,
   "show": "NewLevelChurch_claude_v5.olga",
@@ -148,7 +148,7 @@
   }
  },
  "sermon_pastor_light_fades_out": {
-  "version": "1.1.0",
+  "version": "1.2.0",
   "now": "2026-12-27T17:00:03.975+00:00",
   "live": true,
   "show": "NewLevelChurch_claude_v5.olga",
@@ -296,7 +296,7 @@
   }
  },
  "worship": {
-  "version": "1.1.0",
+  "version": "1.2.0",
   "now": "2026-12-27T17:00:03.975+00:00",
   "live": true,
   "show": "NewLevelChurch_claude_v5.olga",
@@ -440,7 +440,7 @@
   }
  },
  "worship_strobe": {
-  "version": "1.1.0",
+  "version": "1.2.0",
   "now": "2026-12-27T17:00:03.975+00:00",
   "live": true,
   "show": "NewLevelChurch_claude_v5.olga",
@@ -580,7 +580,7 @@
   }
  },
  "all_off": {
-  "version": "1.1.0",
+  "version": "1.2.0",
   "now": "2026-12-27T17:00:03.975+00:00",
   "live": true,
   "show": "NewLevelChurch_claude_v5.olga",
@@ -716,7 +716,7 @@
   }
  },
  "blinderkitten_closed": {
-  "version": "1.1.0",
+  "version": "1.2.0",
   "now": "2026-12-27T17:00:00.000+00:00",
   "live": false,
   "show": "NewLevelChurch_claude_v5.olga",
