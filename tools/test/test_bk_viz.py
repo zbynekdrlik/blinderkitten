@@ -49,7 +49,7 @@ def artnet(name, thru=None):
     item = {"parameters": [{"value": "Art-Net", "controlAddress": "/dmxType"}], "niceName": name, "type": "DMX",
             "containers": {"pass_through": {}, "artNet": {}}}
     if thru:
-        item["containers"]["pass_through"]["parameters"] = [v.target("/outputUniverse", thru)]
+        item["containers"]["pass_through"]["parameters"] = [v.target(0, thru)]
     return item
 
 
@@ -143,7 +143,7 @@ def test_rerun_replaces_old_qlc_and_viz_interfaces(tmp_path):
     d, _, _ = run(tmp_path, show())
     d["interfaces"]["items"].append({"niceName": "qlc1", "type": "DMX", "containers": {}})
     iface(d, "LED BAR 1-4")["containers"]["pass_through"]["parameters"].append(
-        v.target("/outputUniverse1", "/interfaces/qlc2"))
+        v.target(1, "/interfaces/qlc2"))
     d2, _, _ = run(tmp_path, d)
     names = [i["niceName"] for i in d2["interfaces"]["items"]]
     assert names == ["HLAVNE SVETLA", "APC mini", "LED BAR 1-4", "artnet 221 uni 0", "viz1", "viz2"]

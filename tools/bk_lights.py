@@ -28,7 +28,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import bk_live
 import bk_viz
 
-VERSION = "1.1.0"
+VERSION = "1.2.0"
 PORT = 42010
 STALE_S = 2.0     # BK repeats every universe about 39 times a second, also when nothing moves
 WINDOW_S = 2.0    # how far back "flashing" and "strength_avg" look
@@ -71,10 +71,43 @@ log = logging.getLogger("bk_lights")
 
 # ---- the show file
 
+def seen_on(show, patch):
+    """BK interface address -> the sACN universe that carries its copy, along the show's own pass-throughs
+    (an interface may go into another one that has the copy, as in Poprad)."""
+    unis = bk_viz.universes(show, patch)
+    items = {"/" + bk_viz.short_name(i["niceName"]): i for i in show["interfaces"]["items"]}
+    copies = {}
+    for name, i in items.items():
+        if bk_viz.is_viz(i["niceName"]):
+            ps = i.get("containers", {}).get("sACN", {}).get("parameters", [])
+            copies[name] = next((p["value"] for p in ps if p["controlAddress"] == "/universe"), 1)
+    if not copies:  # a show without copies: BK's order, as bk_viz would number them
+        return unis
+
+    def follow(name):
+        way, done = [name], set()
+        while way:
+            name = way.pop(0)
+            if name in copies:
+                return copies[name]
+            if name in done or name not in items:
+                continue
+            done.add(name)
+            ps = items[name].get("containers", {}).get("pass_through", {}).get("parameters", [])
+            way += [str(p.get("value", "")).removeprefix("/interfaces") for p in ps if p.get("enabled", True)]
+        return None
+
+    out = {name: follow(name) for name in unis}
+    lost = sorted(name for name, u in out.items() if u is None)
+    if lost:
+        raise ValueError(f"no copy of the output {', '.join(lost)} comes here: no copy to a viz interface in the show")
+    return out
+
+
 def load_zones(show, zones=None):
     """zone -> its lights with their DMX channels, from a parsed show file."""
     patch = bk_viz.bk_patch(show)
-    lights = {f["id"]: f for f in bk_viz.viewer_patch(patch, bk_viz.bk_types(show), bk_viz.universes(show, patch))}
+    lights = {f["id"]: f for f in bk_viz.viewer_patch(patch, bk_viz.bk_types(show), seen_on(show, patch))}
     groups = bk_viz.bk_groups(show)
     out = {}
     for key, z in (zones or ZONES).items():

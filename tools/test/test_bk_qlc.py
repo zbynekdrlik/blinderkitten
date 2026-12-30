@@ -47,7 +47,7 @@ def artnet(name, thru=None):
     item = {"parameters": [{"value": "Art-Net", "controlAddress": "/dmxType"}], "niceName": name, "type": "DMX",
             "containers": {"pass_through": {}, "artNet": {}}}
     if thru:
-        item["containers"]["pass_through"]["parameters"] = [q.target("/outputUniverse", thru)]
+        item["containers"]["pass_through"]["parameters"] = [q.target(0, thru)]
     return item
 
 

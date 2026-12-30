@@ -226,9 +226,11 @@ def viewer_patch(patch, types, unis):
 
 # ---------------------------------------------------------------- BK: send to the viewer
 
-def target(addr, value):
-    return {"value": value, "controlAddress": addr, "enabled": True, "type": "Target",
-            "niceName": "Output Universe", "customizable": False, "removable": True,
+def target(n, value):
+    """The n-th pass-through of an interface. BK makes the address from the nice name when it saves, so
+    two of the same name are one after the next load, and the operator's own output is lost (#59)."""
+    return {"value": value, "controlAddress": f"/outputUniverse{n or ''}", "enabled": True, "type": "Target",
+            "niceName": f"Output Universe {n}" if n else "Output Universe", "customizable": False, "removable": True,
             "description": "Target module to send the raw data to", "hideInEditor": False,
             "feedbackOnly": False}
 
@@ -242,8 +244,9 @@ def add_sacn(d, unis):
               if not str(q.get("value", "")).startswith(tuple(f"/interfaces/{p}" for p in VIZ_PREFIXES))]
         key = "/" + short_name(itf["niceName"])
         if key in unis:
-            suffix = str(len(ps)) if ps else ""
-            ps.append(target(f"/outputUniverse{suffix}", f"/interfaces/{VIZ_PREFIX}{unis[key]}"))
+            taken = {q["controlAddress"] for q in ps}
+            n = next(i for i in range(len(ps) + 1) if f"/outputUniverse{i or ''}" not in taken)
+            ps.append(target(n, f"/interfaces/{VIZ_PREFIX}{unis[key]}"))
         if ps:
             thru["parameters"] = ps
         else:
