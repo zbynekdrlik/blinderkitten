@@ -139,6 +139,22 @@ def test_the_operators_own_copy_survives_a_restart_of_bk(tmp_path):
         [("Output Universe", "/interfaces/artnet221Uni0"), ("Output Universe 1", "/interfaces/viz1")]
 
 
+def test_two_copies_that_have_one_name_already_get_two(tmp_path):
+    d = show()
+    old = [v.target(0, "/interfaces/artnet221Uni0"), v.target(0, "/interfaces/snv02")]
+    iface(d, "HLAVNE SVETLA")["containers"]["pass_through"]["parameters"] = old
+    d, _, _ = run(tmp_path, d)
+    main = iface(reload(d), "HLAVNE SVETLA")["containers"]["pass_through"]["parameters"]
+    assert [t["value"] for t in main] == ["/interfaces/artnet221Uni0", "/interfaces/snv02", "/interfaces/viz1"]
+
+
+@pytest.mark.parametrize("name, address", [("LED BAR 1-4", "ledBAR1_4"), ("Art-Net SNV", "art_NetSNV"), ("a.b", "ab"),
+                                           ("PAR #2", "par#2"), ("2 x", "2X"), ("PP PORT 4", "ppPORT4")])
+def test_the_address_of_a_name_is_the_one_bk_makes(name, address):
+    """StringUtil::toShortName of OrganicUI."""
+    assert v.short_name(name) == address
+
+
 def test_rerun_replaces_old_qlc_and_viz_interfaces(tmp_path):
     d, _, _ = run(tmp_path, show())
     d["interfaces"]["items"].append({"niceName": "qlc1", "type": "DMX", "containers": {}})
