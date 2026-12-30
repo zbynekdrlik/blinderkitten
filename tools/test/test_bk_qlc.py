@@ -137,6 +137,13 @@ def test_bk_copy_passes_each_universe_to_its_sacn_interface(tmp_path):
     assert iface(d, "qlc1")["parameters"][1]["value"] == "sACN"
 
 
+def test_a_second_copy_has_its_own_name(tmp_path):
+    """BlinderKitten keeps only the last of two pass-throughs with the same nice name (#59)."""
+    d, _, _ = run(tmp_path, show())
+    main = iface(d, "HLAVNE SVETLA")["containers"]["pass_through"]["parameters"]
+    assert [t["niceName"] for t in main] == ["Output Universe", "Output Universe 1"]
+
+
 def test_rerun_does_not_duplicate(tmp_path):
     d, _, _ = run(tmp_path, show())
     d2, _, _ = run(tmp_path, d)

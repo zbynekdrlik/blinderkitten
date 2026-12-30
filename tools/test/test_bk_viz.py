@@ -121,6 +121,24 @@ def test_bk_copy_passes_each_universe_to_its_sacn_interface(tmp_path):
     assert sacn == {"/universe": 2, "/multicast": False, "/remoteHost": "127.0.0.1", "/remotePort": 5568}
 
 
+def reload(d):
+    """BlinderKitten's save and load: the address comes from the nice name, of two equal ones the last stays."""
+    for i in d["interfaces"]["items"]:
+        ps = i.get("containers", {}).get("pass_through", {}).get("parameters", [])
+        by_name = {p["niceName"]: p for p in ps}
+        if ps:
+            i["containers"]["pass_through"]["parameters"] = list(by_name.values())
+    return d
+
+
+def test_the_operators_own_copy_survives_a_restart_of_bk(tmp_path):
+    """Poprad, 30.12.2026 (#59): our second pass-through had the same name and took the place of the first."""
+    d, _, _ = run(tmp_path, show())
+    main = iface(reload(d), "HLAVNE SVETLA")["containers"]["pass_through"]["parameters"]
+    assert [(t["niceName"], t["value"]) for t in main] == \
+        [("Output Universe", "/interfaces/artnet221Uni0"), ("Output Universe 1", "/interfaces/viz1")]
+
+
 def test_rerun_replaces_old_qlc_and_viz_interfaces(tmp_path):
     d, _, _ = run(tmp_path, show())
     d["interfaces"]["items"].append({"niceName": "qlc1", "type": "DMX", "containers": {}})
