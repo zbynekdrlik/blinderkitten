@@ -71,16 +71,20 @@ log = logging.getLogger("bk_lights")
 
 # ---- the show file
 
+class NoCopy(ValueError):
+    """A light of a zone hangs on an output whose copy does not come here."""
+
+
 def seen_on(show, patch):
     """BK interface address -> the sACN universe that carries its copy, along the show's own pass-throughs
-    (an interface may go into another one that has the copy, as in Poprad)."""
+    (an interface may go into another one that has the copy, as in Poprad); None: no copy comes here."""
     unis = bk_viz.universes(show, patch)
     items = {"/" + bk_viz.short_name(i["niceName"]): i for i in show["interfaces"]["items"]}
     copies = {}
     for name, i in items.items():
         if bk_viz.is_viz(i["niceName"]):
-            ps = i.get("containers", {}).get("sACN", {}).get("parameters", [])
-            copies[name] = next((p["value"] for p in ps if p["controlAddress"] == "/universe"), 1)
+            number = bk_viz.val(i.get("containers", {}).get("sACN", {}), "/universe")
+            copies[name] = 1 if number is None else number  # BK does not save a value left at its default
     if not copies:  # a show without copies: BK's order, as bk_viz would number them
         return unis
 
@@ -88,20 +92,16 @@ def seen_on(show, patch):
         way, done = [name], set()
         while way:
             name = way.pop(0)
+            if name in done or name not in items or bk_viz.val(items[name], "/enabled") is False:
+                continue  # an interface that is switched off passes nothing on
             if name in copies:
                 return copies[name]
-            if name in done or name not in items:
-                continue
             done.add(name)
             ps = items[name].get("containers", {}).get("pass_through", {}).get("parameters", [])
             way += [str(p.get("value", "")).removeprefix("/interfaces") for p in ps if p.get("enabled", True)]
         return None
 
-    out = {name: follow(name) for name in unis}
-    lost = sorted(name for name, u in out.items() if u is None)
-    if lost:
-        raise ValueError(f"no copy of the output {', '.join(lost)} comes here: no copy to a viz interface in the show")
-    return out
+    return {name: follow(name) for name in unis}
 
 
 def load_zones(show, zones=None):
@@ -120,6 +120,8 @@ def load_zones(show, zones=None):
         if not found or not set(z.get("fixtures", ())) <= set(lights):
             raise ValueError(f"zone {key}: lights {sorted(ids)} are not all patched")
         for fx in found:
+            if fx["universe"] is None:
+                raise NoCopy(f"zone {key}: no copy of the output of {fx['name']} comes to a viz interface")
             last = fx["address"] + max(off for block in (fx["channels"], *fx["pixels"]) for off in block.values())
             if last > 512:
                 raise ValueError(f"zone {key}: {fx['name']} reaches channel {last}, past the end of its universe")
@@ -419,7 +421,7 @@ class ShowFile:
             if (key, problem) != self.failed:
                 log.error("show %s: %s", path, problem)
                 self.failed = key, problem
-            if same_file:
+            if same_file and not isinstance(e, NoCopy):  # without its copy the old values would stay for ever
                 lights.set_problem(problem)
             else:
                 lights.set_show(None, name, problem)

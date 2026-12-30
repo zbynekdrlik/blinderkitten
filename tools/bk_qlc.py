@@ -19,6 +19,8 @@ import re
 import sys
 from xml.sax.saxutils import escape, quoteattr
 
+from bk_viz import short_name, target, with_copy  # noqa: F401 (target: the tests)
+
 MANUFACTURER = "BlinderKitten"
 CREATOR = (" <Creator>\n  <Name>Q Light Controller Plus</Name>\n  <Version>5.3.1</Version>\n"
            "  <Author>bk_qlc.py</Author>\n </Creator>")
@@ -51,14 +53,6 @@ def val(item, addr):
         if q.get("controlAddress") == addr:
             return q.get("value")
     return None
-
-
-def short_name(name):
-    """OrganicUI's control address for a nice name ("LED BAR 1-4" -> "ledBAR1_4")."""
-    words = name.split()
-    first = words[0].lower() if words[0].isupper() else words[0][0].lower() + words[0][1:]
-    s = first + "".join(w[0].upper() + w[1:] for w in words[1:])
-    return re.sub(r"[^A-Za-z0-9]", "_", s)
 
 
 # ---------------------------------------------------------------- BK patch
@@ -268,15 +262,6 @@ def qxw(patch, types, unis, names):
 
 # ---------------------------------------------------------------- BK: send to QLC+
 
-def target(n, value):
-    """The n-th pass-through of an interface. BK makes the address from the nice name when it saves, so
-    two of the same name are one after the next load, and the operator's own output is lost (#59)."""
-    return {"value": value, "controlAddress": f"/outputUniverse{n or ''}", "enabled": True, "type": "Target",
-            "niceName": f"Output Universe {n}" if n else "Output Universe", "customizable": False, "removable": True,
-            "description": "Target module to send the raw data to", "hideInEditor": False,
-            "feedbackOnly": False}
-
-
 def add_sacn(d, unis):
     """Add one sACN interface per QLC+ universe and pass every source interface through to it."""
     items = [i for i in d["interfaces"]["items"] if not i["niceName"].startswith(QLC_PREFIX)]
@@ -286,9 +271,7 @@ def add_sacn(d, unis):
               if not str(q.get("value", "")).startswith(f"/interfaces/{QLC_PREFIX}")]
         key = "/" + short_name(itf["niceName"])
         if key in unis:
-            taken = {q["controlAddress"] for q in ps}
-            n = next(i for i in range(len(ps) + 1) if f"/outputUniverse{i or ''}" not in taken)
-            ps.append(target(n, f"/interfaces/{QLC_PREFIX}{unis[key] + 1}"))
+            ps = with_copy(ps, f"/interfaces/{QLC_PREFIX}{unis[key] + 1}")
         if ps:
             thru["parameters"] = ps
         else:
