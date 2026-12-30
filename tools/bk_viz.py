@@ -46,7 +46,7 @@ ACCENTS = str.maketrans("âéèêàôçü", "aeeeaocu")
 
 def short_name(name):
     """The control address BK makes of a nice name (OrganicUI's StringUtil::toShortName): "LED BAR 1-4" -> "ledBAR1_4"."""
-    s = re.sub(r"[^A-Za-z0-9_# ]", "", re.sub(r"[-+()\[\]{}<>^'@*$~\"]", "_", name).translate(ACCENTS))
+    s = re.sub(r"[^A-Za-z0-9_# ]", "", re.sub(r"[-+()/\[\]{}<>^'@*$~\"]", "_", name).translate(ACCENTS))
     words = s.split()
     first = words[0].lower() if words[0].upper() == words[0] else words[0][0].lower() + words[0][1:]
     return first + "".join(w[0].upper() + w[1:] for w in words[1:])
