@@ -1,0 +1,153 @@
+diff --git a/Source/Common/MIDI/MIDIDevice.cpp b/Source/Common/MIDI/MIDIDevice.cpp
+index bbae4da..a3227df 100644
+--- a/Source/Common/MIDI/MIDIDevice.cpp
++++ b/Source/Common/MIDI/MIDIDevice.cpp
+@@ -122,7 +122,17 @@ void MIDIInputDevice::handleIncomingMidiMessage(MidiInput * source, const MidiMe
+ MIDIOutputDevice::MIDIOutputDevice(const MidiDeviceInfo & info) :
+ 	MIDIDevice(info, MIDI_OUT),
+ 	usageCount(0)
+-{}
++{
++	forgetSent();
++}
++
++void MIDIOutputDevice::forgetSent()
++{
++	// no MIDI value is as high as these
++	memset(sentCC, 0xff, sizeof(sentCC));
++	memset(sentNote, 0xff, sizeof(sentNote));
++	memset(sentPW, 0xff, sizeof(sentPW));
++}
+ 
+ MIDIOutputDevice::~MIDIOutputDevice()
+ {
+diff --git a/Source/Common/MIDI/MIDIDevice.h b/Source/Common/MIDI/MIDIDevice.h
+index ce967af..b26a0df 100644
+--- a/Source/Common/MIDI/MIDIDevice.h
++++ b/Source/Common/MIDI/MIDIDevice.h
+@@ -92,6 +92,8 @@ public:
+ 	uint8 sentCC[16][128];
+ 	uint8 sentNote[16][128];
+ 	uint16 sentPW[16];
++	// the controller lost its lights (it was unplugged): send every value again, also an unchanged one
++	void forgetSent();
+ 
+ 	void sendNoteOn(int channel, int pitch, int velocity);
+ 	void sendNoteOff(int channel, int pitch);
+diff --git a/Source/Definitions/Interface/interfaces/midi/MIDIFeedback.cpp b/Source/Definitions/Interface/interfaces/midi/MIDIFeedback.cpp
+index 26be34e..59664a5 100644
+--- a/Source/Definitions/Interface/interfaces/midi/MIDIFeedback.cpp
++++ b/Source/Definitions/Interface/interfaces/midi/MIDIFeedback.cpp
+@@ -334,6 +334,7 @@ void MIDIFeedback::processFeedback(String address, var varValue, String origin,
+                 {
+                     inter->delayedValue.set(n, sendValue);
+                     ShowAsync::callLater(150, [this, n, sendChannel, sendPitch, sendValue, dev, logOutput](){
++                        if (inter->deviceParam->outputDevice != dev) return; // unplugged meanwhile
+                         if (inter->delayedValue.getReference(n) == sendValue) {
+                             inter->delayedValue.remove(n);
+                             if (logOutput) { LOG("send Note On chan " + String(sendChannel) + ", pitch " + String(sendPitch) + ", vel " + String(sendValue)); }
+@@ -358,6 +359,7 @@ void MIDIFeedback::processFeedback(String address, var varValue, String origin,
+                 {
+                     inter->delayedValue.set(n, sendValue);
+                     ShowAsync::callLater(150, [this, n, sendChannel, sendPitch, sendValue, dev, logOutput]() {
++                        if (inter->deviceParam->outputDevice != dev) return; // unplugged meanwhile
+                         if (inter->delayedValue.getReference(n) == sendValue) {
+                             inter->delayedValue.remove(n);
+                             if (logOutput) { LOG("send CC chan " + String(sendChannel) + ", number " + String(sendPitch) + ", val " + String(sendValue)); }
+@@ -383,6 +385,7 @@ void MIDIFeedback::processFeedback(String address, var varValue, String origin,
+                 {
+                     inter->delayedValue.set(n, sendValue);
+                     ShowAsync::callLater(150, [this, n, sendChannel, sendPitch, sendValue, dev, logOutput]() {
++                        if (inter->deviceParam->outputDevice != dev) return; // unplugged meanwhile
+                         if (inter->delayedValue.getReference(n) == sendValue) {
+                             inter->delayedValue.remove(n);
+                             if (logOutput) { LOG("send Pitch Wheel chan " + String(sendChannel) + ", val " + String(sendValue)); }
+diff --git a/Source/Definitions/Interface/interfaces/midi/MIDIInterface.cpp b/Source/Definitions/Interface/interfaces/midi/MIDIInterface.cpp
+index a695693..14ab9c2 100644
+--- a/Source/Definitions/Interface/interfaces/midi/MIDIInterface.cpp
++++ b/Source/Definitions/Interface/interfaces/midi/MIDIInterface.cpp
+@@ -76,6 +76,8 @@ void MIDIInterface::updateDevices()
+             outputDevice->open();
+             NLOG(niceName, "Now writing to MIDI Device : " << outputDevice->name);
+             sendStartupBytes();
++            sendLastFeedbacks();
++            sendAgain.startTimer(2000);
+         }
+     }
+ }
+@@ -263,11 +265,37 @@ void MIDIInterface::midiStopReceived()
+ 
+ void MIDIInterface::feedback(String address, var value, String origin = "")
+ {
++    {
++        const ScopedLock lock(lastFeedbacksLock);
++        lastFeedbacks[value.isString() ? address + " text" : address] = { address, value, ++feedbackCount };
++    }
+     if (!enabled->boolValue()) return;  
+     bool logOutput = logOutgoingData->boolValue();
+     feedbackManager.feedback(address, value, origin, logOutput);
+ }
+ 
++void MIDIInterface::sendLastFeedbacks()
++{
++    if (outputDevice == nullptr || !enabled->boolValue()) return;
++    outputDevice->forgetSent();
++
++    // in the order they came: two of them may share one light
++    std::map<int64, String> keys;
++    {
++        const ScopedLock lock(lastFeedbacksLock);
++        for (auto& f : lastFeedbacks) keys[f.second.order] = f.first;
++    }
++    for (auto& k : keys)
++    {
++        LastFeedback f;
++        {
++            const ScopedLock lock(lastFeedbacksLock); // another thread may have changed it meanwhile
++            f = lastFeedbacks[k.second];
++        }
++        feedbackManager.feedback(f.address, f.value, "", logOutgoingData->boolValue());
++    }
++}
++
+ 
+ void MIDIInterface::updateBytesParams()
+ {
+diff --git a/Source/Definitions/Interface/interfaces/midi/MIDIInterface.h b/Source/Definitions/Interface/interfaces/midi/MIDIInterface.h
+index 8af494b..0e33304 100644
+--- a/Source/Definitions/Interface/interfaces/midi/MIDIInterface.h
++++ b/Source/Definitions/Interface/interfaces/midi/MIDIInterface.h
+@@ -61,6 +61,11 @@ public:
+ 
+     void feedback(String address, var value, String origin);
+ 
++    // The last state of every feedback, also from the time without the controller. A controller that
++    // is plugged in again has lost its lights and gets them all (updateDevices): at once, and once
++    // more when its own start is surely over.
++    void sendLastFeedbacks();
++
+     String getTypeString() const override { return "MIDI"; }
+     static MIDIInterface* create(var params) { return new MIDIInterface(); };
+ 
+@@ -79,6 +84,21 @@ public:
+     void addClockListener(ClockListener* newListener) { clockListeners.add(newListener); }
+     void removeClockListener(ClockListener* listener) { clockListeners.remove(listener); }
+ 
++private:
++    struct LastFeedback { String address; var value; int64 order = 0; };
++    std::map<String, LastFeedback> lastFeedbacks; // by address, number and text apart
++    int64 feedbackCount = 0;
++    CriticalSection lastFeedbacksLock;
++
++    struct SendAgain : public Timer
++    {
++        SendAgain(MIDIInterface& i) : inter(i) {}
++        void timerCallback() override { stopTimer(); inter.sendLastFeedbacks(); }
++        MIDIInterface& inter;
++    };
++    SendAgain sendAgain{ *this };
++
++public:
+     std::array<uint8_t, 8> qf = { 0,0,0,0,0,0,0,0 };
+     uint8_t qfCycleMask = 0; // reset à chaque cycle complet
+     
