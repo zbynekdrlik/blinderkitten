@@ -69,7 +69,8 @@ midi-quit closes BK while pads of a virtual MIDI controller are pressed; BK must
 
 midi-replug takes a virtual MIDI controller away and gives it back while BK runs: every button light
 must come back, also one that changed meanwhile, and once more after 2 s for a controller that was
-still starting (#61).
+still starting (#61). A pad works again too, and a show saved while the controller is away keeps it.
+All of it once more with a second controller that stays: Windows then keeps its old list for BK.
 
 features checks bk-patch/0004 over MCP: a virtual button with the target type Stamp switches a stamp
 on and off (#20), and two sACN outputs to a host name arrive as two different E1.31 sources (#27).
@@ -682,8 +683,14 @@ def listed_midi():
 
 def midi_port(name):
     """The process behind Controller: tells on stdout, a JSON list a line, the device ids, the processes
-    that use the port and every note it hears."""
+    that use the port and every note it hears; presses the pad of every number it reads on stdin."""
     midi, users, told = VirtualMidi(name, lights=True), None, 0
+
+    def press():
+        for line in sys.stdin:
+            midi.note(int(line), 127)
+            midi.note(int(line), 0)
+    threading.Thread(target=press, daemon=True).start()
     print(json.dumps(["ids", midi.id, midi.out_id]), flush=True)
     while True:
         while told < len(midi.heard):
@@ -702,7 +709,7 @@ class Controller:
     def __init__(self, name):
         self.heard, self.pids, self.id, self.out_id = [], [], None, None
         self.proc = subprocess.Popen([sys.executable, os.path.abspath(__file__), "midi-port", name],
-                                     stdout=subprocess.PIPE, text=True)
+                                     stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
         self.reader = threading.Thread(target=self.read, daemon=True)
         self.reader.start()
         end = time.time() + 30
@@ -727,6 +734,10 @@ class Controller:
     def used_by(self, pid):
         return pid in self.pids
 
+    def press(self, pad):
+        self.proc.stdin.write(f"{pad}\n")
+        self.proc.stdin.flush()
+
     def close(self):
         self.proc.kill()
         self.proc.wait()
@@ -734,11 +745,16 @@ class Controller:
 
 
 def midi_replug_check(exe, show):
-    """0 = a controller that was unplugged and plugged in again gets all its button lights (#61)."""
+    """0 = a controller that was unplugged and plugged in again works and gets all its button lights (#61)."""
+    return replug_round(exe, show, second=False) or replug_round(exe, show, second=True)
+
+
+def replug_round(exe, show, second):
     sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
     import bk_mcp
     name = "BK CI lights"
-    midi = Controller(name)
+    midi, other = Controller(name), Controller("BK CI other") if second else None
+    print(f"REPLUG: {'with a second controller that stays' if second else 'the only controller'}", flush=True)
     socks, proc = open_sockets(), None
     try:
         with open(show, encoding="utf-8") as f:
@@ -747,6 +763,9 @@ def midi_replug_check(exe, show):
         pads["parameters"] = [p for p in pads["parameters"] if p["controlAddress"] not in ("/enabled", "/device")]
         ids = [midi.id, midi.out_id]
         pads["parameters"].append({"value": ids, "controlAddress": "/device"})
+        if other:
+            doc["interfaces"]["items"].append({"type": pads["type"], "niceName": "CI other", "parameters": [
+                {"value": [other.id, other.out_id], "controlAddress": "/device"}]})
         midi_show = os.path.join(os.path.dirname(os.path.abspath(show)), "show_replug.olga")
         with open(midi_show, "w", encoding="utf-8") as f:
             json.dump(doc, f, ensure_ascii=False)
@@ -758,6 +777,8 @@ def midi_replug_check(exe, show):
         proc = launch(exe, midi_show)
         wait_for_output(socks, proc)
         collect(socks, 8.0)
+        if other and not other.used_by(proc.pid):
+            raise SystemExit("BK does not use the second controller: the check proves nothing")
 
         def lights():
             return {note: (ch, vel) for _, ch, note, vel in midi.heard}
@@ -781,6 +802,20 @@ def midi_replug_check(exe, show):
         if not changed or lights() != before:
             raise SystemExit("the button of the effect does not follow it: the check proves nothing")
 
+        pad = next(iter(changed))
+
+        def pad_works():
+            """The pad of the effect switches it, seen on its light; pressed twice, so all is as before."""
+            seen = [lights()[pad]]
+            for _ in range(2):
+                midi.press(pad)
+                collect(socks, 1.5)
+                seen.append(lights()[pad])
+            print(f"REPLUG: pad {pad} pressed twice, its light: {seen}", flush=True)
+            return seen[0] == seen[2] != seen[1]
+        if not pad_works():
+            raise SystemExit("the pad does not switch the effect: the check proves nothing")
+
         interfaces = find(client, "Interfaces", address="/interfaces")["handle"]
         desk = children(client, interfaces)["APC mini mkII SNV"]["handle"]
 
@@ -797,6 +832,12 @@ def midi_replug_check(exe, show):
                                      f"Windows lists {listed_midi()}")
                 collect(socks, 0.2)
             client.call("organic_trigger", {"handle": trig["Start" if turn == 1 else "Stop"]["handle"]})
+            client.call("bk_save", {"path": os.path.abspath(midi_show)})
+            with open(midi_show, encoding="utf-8") as f:
+                saved = next(i for i in json.load(f)["interfaces"]["items"] if i.get("niceName") == "APC mini mkII SNV")
+            kept = next((p.get("value") for p in saved["parameters"] if p["controlAddress"] == "/device"), None)
+            if kept != ids:
+                raise SystemExit(f"the show saved while the controller is unplugged has {kept} in place of it")
             collect(socks, 1.0)
             midi = Controller(name)
             if [midi.id, midi.out_id] != ids:
@@ -816,6 +857,8 @@ def midi_replug_check(exe, show):
             print(f"REPLUG {turn}: {len(heard)} messages after the return, {len(wrong)} lights wrong", flush=True)
             if wrong:
                 raise SystemExit("the buttons do not light up again: " + "; ".join(wrong[:6]))
+            if not pad_works():
+                raise SystemExit("the pads are dead after the return")
         return 0
     finally:
         if proc and proc.poll() is None:
@@ -824,6 +867,8 @@ def midi_replug_check(exe, show):
         for _, s in socks:
             s.close()
         midi.close()
+        if other:
+            other.close()
 
 
 def restart_check(exe, show, settle=12.0):
