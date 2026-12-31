@@ -78,6 +78,7 @@ thru adds three pass-through outputs to the main interface over MCP, each must s
 universe, also after the show is saved and BK is started again with it (#27).
 """
 import contextlib
+import faulthandler
 import itertools
 import json
 import os
@@ -552,15 +553,16 @@ class VirtualMidi:
             time.sleep(0.5)
         self.id = found
         print(f"virtual MIDI input {self.id}", flush=True)
-        self.heard = []
+        self.heard, self.listener = [], None
         if lights:
             self.out_id = self.interface_id(name, out=True)
             print(f"virtual MIDI output {self.out_id}", flush=True)
             self.dll.virtualMIDIGetData.argtypes = [ctypes.c_void_p, ctypes.c_char_p, ctypes.POINTER(ctypes.c_uint32)]
-            threading.Thread(target=self.listen, daemon=True).start()
+            self.listener = threading.Thread(target=self.listen, daemon=True)
+            self.listener.start()
 
     def listen(self):
-        while True:  # ends when the port is closed
+        while True:  # ends when the port is shut down
             data, size = self.ct.create_string_buffer(65535), self.ct.c_uint32(65535)
             if not self.dll.virtualMIDIGetData(self.port, data, self.ct.byref(size)):
                 return
@@ -605,6 +607,12 @@ class VirtualMidi:
 
     def close(self):
         if self.port:
+            if self.listener:  # closing under a waiting read crashed Python (run 52966248824)
+                self.dll.virtualMIDIShutdown.argtypes = [self.ct.c_void_p]
+                self.dll.virtualMIDIShutdown(self.port)
+                self.listener.join(10)
+                if self.listener.is_alive():
+                    raise SystemExit("the virtual controller does not stop reading")
             self.dll.virtualMIDIClosePort(self.port)
         self.port = None
 
@@ -673,6 +681,7 @@ def midi_replug_check(exe, show):
     """0 = a controller that was unplugged and plugged in again gets all its button lights (#61)."""
     sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
     import bk_mcp
+    faulthandler.enable()
     name = "BK CI lights"
     midi = VirtualMidi(name, lights=True)
     socks, proc = open_sockets(), None
