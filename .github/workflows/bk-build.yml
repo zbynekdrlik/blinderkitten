@@ -383,6 +383,14 @@ jobs:
           python tools/test/bk_regress.py settings "$APPDATA/BlinderKitten/BlinderKitten.settings" --mcp
           python tools/test/bk_regress.py midi-quit run/patched/BlinderKitten.exe run/show.olga
 
+      - name: The controller is unplugged and plugged in again, its buttons light up (#61)
+        if: ${{ !cancelled() && steps.shows.outcome == 'success' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          python tools/test/bk_regress.py settings "$APPDATA/BlinderKitten/BlinderKitten.settings" --mcp
+          python tools/test/bk_regress.py midi-replug run/patched/BlinderKitten.exe run/show.olga
+
       - name: Stamp button and sACN sources (#20, #27)
         if: ${{ !cancelled() && steps.shows.outcome == 'success' }}
         shell: bash

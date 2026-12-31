@@ -283,3 +283,18 @@ def test_crossfade_goes_straight_or_strays():
     way[1] = (0.1, {1: bytes([100, 100, 40])})  # the third light dips although both scenes hold it
     assert r.crossfade(a, way, b) == (0.1, 0.1, [(1, 3)])
     assert r.crossfade(a, [(0.0, dict(a))], a) == (None, None, [])
+
+
+def test_the_notes_in_midi_bytes():
+    data = bytes([0x96, 56, 21, 0xB0, 48, 3, 0xF0, 1, 2, 0xF7, 0x86, 57, 64, 0xC0, 5, 0x90, 1, 0])
+    assert r.notes_of(data) == [(7, 56, 21), (7, 57, 0), (1, 1, 0)]
+    assert r.notes_of(bytes([0x90, 1])) == []
+
+
+def test_a_light_must_come_at_once_and_again():
+    want = {56: (7, 21), 57: (7, 23)}
+    both = [(0.1, 7, 56, 21), (0.1, 7, 57, 23), (2.1, 7, 56, 21), (2.1, 7, 57, 23)]
+    assert r.lights_wrong(want, both, {56}) == []
+    assert len(r.lights_wrong(want, [], {56})) == 4
+    assert len(r.lights_wrong(want, both[:2], {56})) == 2
+    assert len(r.lights_wrong(want, [*both, (3.0, 7, 57, 21)], {56})) == 1
