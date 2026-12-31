@@ -34,6 +34,72 @@ index ce967af..b26a0df 100644
  
  	void sendNoteOn(int channel, int pitch, int velocity);
  	void sendNoteOff(int channel, int pitch);
+diff --git a/Source/Common/MIDI/MIDIManager.cpp b/Source/Common/MIDI/MIDIManager.cpp
+index 16c71d2..92fbbd3 100644
+--- a/Source/Common/MIDI/MIDIManager.cpp
++++ b/Source/Common/MIDI/MIDIManager.cpp
+@@ -10,8 +10,45 @@
+ 
+ #include "mainIncludes.h"
+ 
++#if JUCE_WINDOWS
++#include <cfgmgr32.h>
++#pragma comment(lib, "cfgmgr32.lib")
++#endif
++
+ juce_ImplementSingleton(MIDIManager)
+ 
++// While a program holds a MIDI device open, the MIDI list Windows gives it stays as it was: an unplugged
++// controller remains listed, its dead handle is never closed and nothing opens the controller when it
++// comes back. The device manager knows whether the device is there.
++static bool isPluggedIn(const MidiDeviceInfo& info)
++{
++#if JUCE_WINDOWS
++	if (!info.identifier.startsWith("\\\\?\\")) return true; // a name, not a device path
++
++	const DEVPROPKEY enabledKey = { { 0x026e516e, 0xb814, 0x414b, { 0x83, 0xcd, 0x85, 0x6d, 0x6f, 0xef, 0x48, 0x22 } }, 3 }; // DEVPKEY_DeviceInterface_Enabled
++	auto ask = [&enabledKey](const String& path, DEVPROP_BOOLEAN& enabled)
++	{
++		DEVPROPTYPE type = 0;
++		ULONG size = sizeof(enabled);
++		return CM_Get_Device_Interface_PropertyW(path.toWideCharPointer(), &enabledKey, &type, (PBYTE)&enabled, &size, 0);
++	};
++
++	DEVPROP_BOOLEAN enabled = DEVPROP_FALSE;
++	CONFIGRET result = ask(info.identifier, enabled);
++
++	// JUCE numbers the ports of one device: <path>, <path>-2, <path>-3
++	const String port = info.identifier.fromLastOccurrenceOf("-", false, false);
++	if (result != CR_SUCCESS && port.isNotEmpty() && port.containsOnly("0123456789"))
++		result = ask(info.identifier.upToLastOccurrenceOf("-", false, false), enabled);
++
++	if (result == CR_SUCCESS) return enabled != DEVPROP_FALSE;
++	return result != CR_NO_SUCH_DEVICE_INTERFACE;
++#else
++	ignoreUnused(info);
++	return true;
++#endif
++}
++
+ MIDIManager::MIDIManager()
+ {
+ 
+@@ -31,6 +68,7 @@ void MIDIManager::checkDevices()
+ 
+ 	//INPUTS
+ 	Array<MidiDeviceInfo> inputInfos = MidiInput::getAvailableDevices();
++	inputInfos.removeIf([](const MidiDeviceInfo& i) { return !isPluggedIn(i); });
+ 	Array<MIDIInputDevice*> inputDevicesToRemove;
+ 	for (auto& d : inputs)
+ 	{
+@@ -60,6 +98,7 @@ void MIDIManager::checkDevices()
+ 
+ 	//OUTPUTS
+ 	Array<MidiDeviceInfo> outputInfos = MidiOutput::getAvailableDevices();
++	outputInfos.removeIf([](const MidiDeviceInfo& i) { return !isPluggedIn(i); });
+ 	Array<MIDIOutputDevice*> outputDevicesToRemove;
+ 
+ 	for (auto& d : outputs)
 diff --git a/Source/Definitions/Interface/interfaces/midi/MIDIFeedback.cpp b/Source/Definitions/Interface/interfaces/midi/MIDIFeedback.cpp
 index 26be34e..59664a5 100644
 --- a/Source/Definitions/Interface/interfaces/midi/MIDIFeedback.cpp
