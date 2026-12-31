@@ -63,7 +63,7 @@ index 26be34e..59664a5 100644
                              inter->delayedValue.remove(n);
                              if (logOutput) { LOG("send Pitch Wheel chan " + String(sendChannel) + ", val " + String(sendValue)); }
 diff --git a/Source/Definitions/Interface/interfaces/midi/MIDIInterface.cpp b/Source/Definitions/Interface/interfaces/midi/MIDIInterface.cpp
-index a695693..5872698 100644
+index a695693..7798c97 100644
 --- a/Source/Definitions/Interface/interfaces/midi/MIDIInterface.cpp
 +++ b/Source/Definitions/Interface/interfaces/midi/MIDIInterface.cpp
 @@ -75,7 +75,8 @@ void MIDIInterface::updateDevices()
@@ -87,7 +87,7 @@ index a695693..5872698 100644
      if (p == numBytes) 
      {
          updateBytesParams();
-@@ -263,11 +268,49 @@ void MIDIInterface::midiStopReceived()
+@@ -263,11 +268,42 @@ void MIDIInterface::midiStopReceived()
  
  void MIDIInterface::feedback(String address, var value, String origin = "")
  {
@@ -111,26 +111,19 @@ index a695693..5872698 100644
 +    if (outputDevice == nullptr || !enabled->boolValue()) return;
 +    outputDevice->forgetSent();
 +
-+    // in the order they came: two of them may share one light
-+    std::map<int64, String> keys;
++    // In the order they came: two of them may share one light. A pad may change one in the MIDI
++    // thread meanwhile; it is then the newest and goes last.
++    for (int64 sent = 0;;)
 +    {
-+        const ScopedLock lock(lastFeedbacksLock);
-+        for (auto& f : lastFeedbacks) keys[f.second.order] = f.first;
-+    }
-+    for (auto& k : keys)
-+    {
-+        // a pad may change it in the MIDI thread while it is being sent: the newer state goes last
-+        for (int64 sent = 0;;)
++        LastFeedback next;
 +        {
-+            LastFeedback f;
-+            {
-+                const ScopedLock lock(lastFeedbacksLock);
-+                f = lastFeedbacks[k.second];
-+            }
-+            if (f.order == sent) break;
-+            feedbackManager.feedback(f.address, f.value, "", logOutgoingData->boolValue());
-+            sent = f.order;
++            const ScopedLock lock(lastFeedbacksLock);
++            for (auto& f : lastFeedbacks)
++                if (f.second.order > sent && (next.order == 0 || f.second.order < next.order)) next = f.second;
 +        }
++        if (next.order == 0) break;
++        feedbackManager.feedback(next.address, next.value, "", logOutgoingData->boolValue());
++        sent = next.order;
 +    }
 +}
 +
