@@ -726,9 +726,18 @@ def midi_replug_check(exe, show):
         if not changed or lights() != before:
             raise SystemExit("the button of the effect does not follow it: the check proves nothing")
 
+        desk = find(client, "APC mini mkII SNV")["handle"]
+
+        def seen(when):
+            """What Windows lists and which device BK holds: shows where a return gets lost."""
+            print(f"REPLUG {when}: Windows in {midi.interface_id(name)}, out {midi.interface_id(name, out=True)}; "
+                  f"BK {children(client, desk)['Device'].get('value')}", flush=True)
+        seen("before")
         for turn in (1, 2):  # the second time is the operator's second loose contact
             midi.close()
-            collect(socks, 3.0)
+            for _ in range(6):
+                collect(socks, 0.5)
+                seen("away")
             client.call("organic_trigger", {"handle": trig["Start" if turn == 1 else "Stop"]["handle"]})
             collect(socks, 1.0)
             midi = VirtualMidi(name, lights=True)
@@ -738,8 +747,11 @@ def midi_replug_check(exe, show):
             end = back + 10
             while not midi.used_by(proc.pid) and time.time() < end:
                 collect(socks, 0.02)
+            print(f"REPLUG: BK uses the port: {midi.used_by(proc.pid)}, {time.time() - back:.1f} s", flush=True)
             back = time.time()
-            collect(socks, 5.0)
+            for _ in range(5):
+                collect(socks, 1.0)
+                seen("back")
             if proc.poll() is not None:
                 raise SystemExit(f"BK exited with code {proc.returncode:#x} while the controller was unplugged")
             heard = [(t - back, *n) for t, *n in midi.heard]
