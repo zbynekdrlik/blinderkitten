@@ -20,6 +20,12 @@ paths:
   (loopback copy), proves no blink at start, starts BK with MCP 10 times, and creates/removes an
   effect over MCP. Test-only changes: `gh workflow run bk-build.yml --ref dev -f artifacts_run=<run>`
   reuses the builds of an earlier run (saves ~50 min); the job needs `permissions: actions: read`.
+- **MIDI replug (#61, patch 0011).** A process that holds a MIDI device open keeps winmm's old device list, so an
+  unplugged controller stays listed for it; the device manager (`DEVPKEY_DeviceInterface_Enabled`) tells the truth.
+  A virtual port (teVirtualMIDI) closed inside its own process stays listed too: end the process to "unplug" it.
+  On songs-snv: `pnputil /disable-device` + `/enable-device` on the Akai's USB device, with the loopback copy (its Akai
+  interface switched on) nothing reaches the lights.
+  Add `-f midi_only=true` to the `artifacts_run` run for these checks alone (~3 min).
 - **Crash dumps in CI.** BK inherits the runner's error mode (SEM_NOGPFAULTERRORBOX): a crash
   then leaves no WER dump and no event 1000. `bk_regress.py` launches BK with
   CREATE_DEFAULT_ERROR_MODE, so LocalDumps + the cdb step print the stack (patched PDB artifact).
