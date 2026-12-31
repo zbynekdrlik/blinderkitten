@@ -726,7 +726,8 @@ def midi_replug_check(exe, show):
         if not changed or lights() != before:
             raise SystemExit("the button of the effect does not follow it: the check proves nothing")
 
-        desk = find(client, "APC mini mkII SNV")["handle"]
+        interfaces = find(client, "Interfaces", address="/interfaces")["handle"]
+        desk = children(client, interfaces)["APC mini mkII SNV"]["handle"]
 
         def seen(when):
             """What Windows lists and which device BK holds: shows where a return gets lost."""
