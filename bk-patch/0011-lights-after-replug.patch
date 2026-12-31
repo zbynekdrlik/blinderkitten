@@ -63,19 +63,31 @@ index 26be34e..59664a5 100644
                              inter->delayedValue.remove(n);
                              if (logOutput) { LOG("send Pitch Wheel chan " + String(sendChannel) + ", val " + String(sendValue)); }
 diff --git a/Source/Definitions/Interface/interfaces/midi/MIDIInterface.cpp b/Source/Definitions/Interface/interfaces/midi/MIDIInterface.cpp
-index a695693..14ab9c2 100644
+index a695693..5872698 100644
 --- a/Source/Definitions/Interface/interfaces/midi/MIDIInterface.cpp
 +++ b/Source/Definitions/Interface/interfaces/midi/MIDIInterface.cpp
-@@ -76,6 +76,8 @@ void MIDIInterface::updateDevices()
+@@ -75,7 +75,8 @@ void MIDIInterface::updateDevices()
+         {
              outputDevice->open();
              NLOG(niceName, "Now writing to MIDI Device : " << outputDevice->name);
-             sendStartupBytes();
-+            sendLastFeedbacks();
+-            sendStartupBytes();
++            sendWholeState();
 +            sendAgain.startTimer(2000);
          }
      }
  }
-@@ -263,11 +265,37 @@ void MIDIInterface::midiStopReceived()
+@@ -86,6 +87,10 @@ void MIDIInterface::onContainerParameterChangedInternal(Parameter* p)
+     {
+         updateDevices();
+     }
++    if (p == enabled && enabled->boolValue())
++    {
++        sendLastFeedbacks(); // they were not sent while it was off
++    }
+     if (p == numBytes) 
+     {
+         updateBytesParams();
+@@ -263,11 +268,49 @@ void MIDIInterface::midiStopReceived()
  
  void MIDIInterface::feedback(String address, var value, String origin = "")
  {
@@ -88,6 +100,12 @@ index a695693..14ab9c2 100644
      feedbackManager.feedback(address, value, origin, logOutput);
  }
  
++void MIDIInterface::sendWholeState()
++{
++    sendStartupBytes();
++    sendLastFeedbacks();
++}
++
 +void MIDIInterface::sendLastFeedbacks()
 +{
 +    if (outputDevice == nullptr || !enabled->boolValue()) return;
@@ -101,12 +119,18 @@ index a695693..14ab9c2 100644
 +    }
 +    for (auto& k : keys)
 +    {
-+        LastFeedback f;
++        // a pad may change it in the MIDI thread while it is being sent: the newer state goes last
++        for (int64 sent = 0;;)
 +        {
-+            const ScopedLock lock(lastFeedbacksLock); // another thread may have changed it meanwhile
-+            f = lastFeedbacks[k.second];
++            LastFeedback f;
++            {
++                const ScopedLock lock(lastFeedbacksLock);
++                f = lastFeedbacks[k.second];
++            }
++            if (f.order == sent) break;
++            feedbackManager.feedback(f.address, f.value, "", logOutgoingData->boolValue());
++            sent = f.order;
 +        }
-+        feedbackManager.feedback(f.address, f.value, "", logOutgoingData->boolValue());
 +    }
 +}
 +
@@ -114,22 +138,23 @@ index a695693..14ab9c2 100644
  void MIDIInterface::updateBytesParams()
  {
 diff --git a/Source/Definitions/Interface/interfaces/midi/MIDIInterface.h b/Source/Definitions/Interface/interfaces/midi/MIDIInterface.h
-index 8af494b..0e33304 100644
+index 8af494b..c891a9a 100644
 --- a/Source/Definitions/Interface/interfaces/midi/MIDIInterface.h
 +++ b/Source/Definitions/Interface/interfaces/midi/MIDIInterface.h
-@@ -61,6 +61,11 @@ public:
+@@ -61,6 +61,12 @@ public:
  
      void feedback(String address, var value, String origin);
  
 +    // The last state of every feedback, also from the time without the controller. A controller that
-+    // is plugged in again has lost its lights and gets them all (updateDevices): at once, and once
-+    // more when its own start is surely over.
++    // is plugged in again has lost its lights and gets them all (updateDevices), after the start
++    // sysex: at once, and once more when its own start is surely over.
++    void sendWholeState();
 +    void sendLastFeedbacks();
 +
      String getTypeString() const override { return "MIDI"; }
      static MIDIInterface* create(var params) { return new MIDIInterface(); };
  
-@@ -79,6 +84,21 @@ public:
+@@ -79,6 +85,21 @@ public:
      void addClockListener(ClockListener* newListener) { clockListeners.add(newListener); }
      void removeClockListener(ClockListener* listener) { clockListeners.remove(listener); }
  
@@ -142,7 +167,7 @@ index 8af494b..0e33304 100644
 +    struct SendAgain : public Timer
 +    {
 +        SendAgain(MIDIInterface& i) : inter(i) {}
-+        void timerCallback() override { stopTimer(); inter.sendLastFeedbacks(); }
++        void timerCallback() override { stopTimer(); inter.sendWholeState(); }
 +        MIDIInterface& inter;
 +    };
 +    SendAgain sendAgain{ *this };
