@@ -1,0 +1,574 @@
+diff --git a/Source/Common/MIDI/MIDIDevice.cpp b/Source/Common/MIDI/MIDIDevice.cpp
+index bbae4da..98fb62c 100644
+--- a/Source/Common/MIDI/MIDIDevice.cpp
++++ b/Source/Common/MIDI/MIDIDevice.cpp
+@@ -122,7 +122,17 @@ void MIDIInputDevice::handleIncomingMidiMessage(MidiInput * source, const MidiMe
+ MIDIOutputDevice::MIDIOutputDevice(const MidiDeviceInfo & info) :
+ 	MIDIDevice(info, MIDI_OUT),
+ 	usageCount(0)
+-{}
++{
++	forgetSent();
++}
++
++void MIDIOutputDevice::forgetSent()
++{
++	// no MIDI value is as high as these
++	memset(sentCC, 0xff, sizeof(sentCC));
++	memset(sentNote, 0xff, sizeof(sentNote));
++	memset(sentPW, 0xff, sizeof(sentPW));
++}
+ 
+ MIDIOutputDevice::~MIDIOutputDevice()
+ {
+@@ -134,8 +144,9 @@ void MIDIOutputDevice::open()
+ 	if (usageCount == 1)
+ 	{
+ 		//int deviceIndex = MidiOutput::getAvailableDevices().indexOf(name);
+-		device.reset();
+-		device = MidiOutput::openDevice(id);// deviceIndex);
++		std::unique_ptr<MidiOutput> opened = MidiOutput::openDevice(id);// deviceIndex);
++		const ScopedLock lock(deviceLock);
++		device = std::move(opened);
+ 		if (device != nullptr)
+ 		{
+ 			LOG("MIDI Out " << device->getName() << " opened");
+@@ -151,6 +162,7 @@ void MIDIOutputDevice::close()
+ 	usageCount--;
+ 	if (usageCount == 0)
+ 	{
++		const ScopedLock lock(deviceLock);
+ 		device = nullptr;
+ 		LOG("MIDI In " << name << " closed");
+ 	}
+@@ -158,6 +170,7 @@ void MIDIOutputDevice::close()
+ 
+ void MIDIOutputDevice::sendNoteOn(int channel, int pitch, int velocity)
+ {
++	const ScopedLock lock(deviceLock);
+ 	if (device == nullptr) return;
+ 	sentNote[channel][pitch] = velocity;
+ 	device->sendMessageNow(MidiMessage::noteOn(channel, pitch, (uint8)velocity));
+@@ -165,6 +178,7 @@ void MIDIOutputDevice::sendNoteOn(int channel, int pitch, int velocity)
+ 
+ void MIDIOutputDevice::sendNoteOff(int channel, int pitch)
+ {
++	const ScopedLock lock(deviceLock);
+ 	if (device == nullptr) return;
+ 	sentNote[channel][pitch] = 0;
+ 	device->sendMessageNow(MidiMessage::noteOff(channel, pitch));
+@@ -172,6 +186,7 @@ void MIDIOutputDevice::sendNoteOff(int channel, int pitch)
+ 
+ void MIDIOutputDevice::sendControlChange(int channel, int number, int value)
+ {
++	const ScopedLock lock(deviceLock);
+ 	if (device == nullptr) return;
+ 	sentCC[channel][number] = value;
+ 	device->sendMessageNow(MidiMessage::controllerEvent(channel, number, value));
+@@ -179,42 +194,49 @@ void MIDIOutputDevice::sendControlChange(int channel, int number, int value)
+ 
+ void MIDIOutputDevice::sendProgramChange(int channel, int number)
+ {
++	const ScopedLock lock(deviceLock);
+ 	if (device == nullptr) return;
+ 	device->sendMessageNow(MidiMessage::programChange(channel, number));
+ }
+ 
+ void MIDIOutputDevice::sendSysEx(Array<uint8> data)
+ {
++	const ScopedLock lock(deviceLock);
+ 	if (device == nullptr) return;
+ 	device->sendMessageNow(MidiMessage::createSysExMessage(data.getRawDataPointer(), data.size()));
+ }
+ 
+ void MIDIOutputDevice::sendFullframeTimecode(int hours, int minutes, int seconds, int frames, MidiMessage::SmpteTimecodeType timecodeType)
+ {
++	const ScopedLock lock(deviceLock);
+ 	if (device == nullptr) return;
+ 	device->sendMessageNow(MidiMessage::fullFrame(hours, minutes, seconds, frames, timecodeType));
+ }
+ 
+ void MIDIOutputDevice::sendQuarterframe(int piece, int value)
+ {
++	const ScopedLock lock(deviceLock);
+ 	if (device == nullptr) return; 
+ 	device->sendMessageNow(MidiMessage::quarterFrame(piece, value));
+ }
+ 
+ void MIDIOutputDevice::sendMidiMachineControlCommand(MidiMessage::MidiMachineControlCommand command)
+ {
++	const ScopedLock lock(deviceLock);
+ 	if (device == nullptr) return;
+ 	device->sendMessageNow(MidiMessage::midiMachineControlCommand(command));
+ }
+ 
+ void MIDIOutputDevice::sendMidiMachineControlGoto(int hours, int minutes, int seconds, int frames)
+ {
++	const ScopedLock lock(deviceLock);
+ 	if (device == nullptr) return;
+ 	device->sendMessageNow(MidiMessage::midiMachineControlGoto(hours, minutes, seconds, frames));
+ }
+ 
+ void MIDIOutputDevice::sendPitchWheel(int channel, int value)
+ {
++	const ScopedLock lock(deviceLock);
+ 	if (device == nullptr) return;
+ 	sentPW[channel] = value;
+ 	device->sendMessageNow(MidiMessage::pitchWheel(channel, value));
+@@ -222,12 +244,14 @@ void MIDIOutputDevice::sendPitchWheel(int channel, int value)
+ 
+ void MIDIOutputDevice::sendChannelPressure(int channel, int value)
+ {
++	const ScopedLock lock(deviceLock);
+ 	if (device == nullptr) return;
+ 	device->sendMessageNow(MidiMessage::channelPressureChange(channel, value));
+ }
+ 
+ void MIDIOutputDevice::sendAfterTouch(int channel, int note, int value)
+ {
++	const ScopedLock lock(deviceLock);
+ 	if (device == nullptr) return;
+ 	device->sendMessageNow(MidiMessage::aftertouchChange(channel, note, value));
+ }
+diff --git a/Source/Common/MIDI/MIDIDevice.h b/Source/Common/MIDI/MIDIDevice.h
+index ce967af..a124d51 100644
+--- a/Source/Common/MIDI/MIDIDevice.h
++++ b/Source/Common/MIDI/MIDIDevice.h
+@@ -20,6 +20,7 @@ public:
+ 	String id;
+ 	String name;
+ 	Type type;
++	int64 pluggedInSince = 0;
+ 
+ 	JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(MIDIDevice)
+ };
+@@ -69,6 +70,7 @@ public:
+ 	ListenerList<MIDIInputListener> inputListeners;
+ 	void addMIDIInputListener(MIDIInputListener* newListener);
+ 	void removeMIDIInputListener(MIDIInputListener* listener);
++	bool openFailed() const { return inputListeners.size() > 0 && device == nullptr; }
+ 
+ 	JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(MIDIInputDevice)
+ 
+@@ -83,7 +85,9 @@ public:
+ 	~MIDIOutputDevice();
+ 
+ 	std::unique_ptr<MidiOutput> device;
++	CriticalSection deviceLock; // sent to from the MIDI threads too, closed by the message thread
+ 	int usageCount;
++	bool openFailed() const { return usageCount > 0 && device == nullptr; }
+ 
+ 	void open();
+ 
+@@ -92,6 +96,8 @@ public:
+ 	uint8 sentCC[16][128];
+ 	uint8 sentNote[16][128];
+ 	uint16 sentPW[16];
++	// the controller lost its lights (it was unplugged): send every value again, also an unchanged one
++	void forgetSent();
+ 
+ 	void sendNoteOn(int channel, int pitch, int velocity);
+ 	void sendNoteOff(int channel, int pitch);
+diff --git a/Source/Common/MIDI/MIDIDeviceParameter.cpp b/Source/Common/MIDI/MIDIDeviceParameter.cpp
+index d5f3104..bd92cab 100644
+--- a/Source/Common/MIDI/MIDIDeviceParameter.cpp
++++ b/Source/Common/MIDI/MIDIDeviceParameter.cpp
+@@ -36,7 +36,7 @@ void MIDIDeviceParameter::setInputDevice(MIDIInputDevice * i)
+ 
+ 	if (i != nullptr)
+ 	{
+-		ghostDeviceIn = value[0];
++		ghostDeviceIn = i->id;
+ 		ghostDeviceNameIn = i->name;
+ 	}
+ 
+@@ -121,6 +121,19 @@ ControllableUI * MIDIDeviceParameter::createDefaultUI(Array<Controllable *> cont
+ 	return createMIDIParameterUI(parameters);
+ }
+ 
++var MIDIDeviceParameter::getJSONDataInternal()
++{
++	var data = Parameter::getJSONDataInternal();
++	if (data.hasProperty("value"))
++	{
++		var val;
++		val.append(inputDevice != nullptr ? value[0] : var(ghostDeviceIn));
++		val.append(outputDevice != nullptr ? value[1] : var(ghostDeviceOut));
++		data.getDynamicObject()->setProperty("value", val);
++	}
++	return data;
++}
++
+ void MIDIDeviceParameter::loadJSONDataInternal(var data)
+ {
+ 	Parameter::loadJSONDataInternal(data);
+diff --git a/Source/Common/MIDI/MIDIDeviceParameter.h b/Source/Common/MIDI/MIDIDeviceParameter.h
+index ee63b5d..9dd2e52 100644
+--- a/Source/Common/MIDI/MIDIDeviceParameter.h
++++ b/Source/Common/MIDI/MIDIDeviceParameter.h
+@@ -41,6 +41,8 @@ public:
+ 	ControllableUI * createDefaultUI(Array<Controllable*> controllables = {}) override;
+ 
+ 	void loadJSONDataInternal(var data) override;
++	// saved while the controller is unplugged: the show keeps the controller, not "none"
++	var getJSONDataInternal() override;
+ 
+ 	String getTypeString() const override { return "MIDIDevice"; }
+ 
+diff --git a/Source/Common/MIDI/MIDIManager.cpp b/Source/Common/MIDI/MIDIManager.cpp
+index 16c71d2..337dfd7 100644
+--- a/Source/Common/MIDI/MIDIManager.cpp
++++ b/Source/Common/MIDI/MIDIManager.cpp
+@@ -10,8 +10,82 @@
+ 
+ #include "mainIncludes.h"
+ 
++#if JUCE_WINDOWS
++#include <cfgmgr32.h>
++#pragma comment(lib, "cfgmgr32.lib")
++#endif
++
+ juce_ImplementSingleton(MIDIManager)
+ 
++// When the device was plugged in last (0 = not known), -1 = it is not there. While a program holds a MIDI
++// device open, the MIDI list Windows gives it stays as it was: an unplugged controller remains listed, its
++// dead handle is never closed and nothing opens the controller when it comes back. The device manager
++// knows, also about a controller that was away for a moment only.
++static int64 pluggedInSince(const MidiDeviceInfo& info)
++{
++#if JUCE_WINDOWS
++	if (!info.identifier.startsWith("\\\\?\\")) return 0; // a name, not a device path
++
++	const DEVPROPKEY enabledKey = { { 0x026e516e, 0xb814, 0x414b, { 0x83, 0xcd, 0x85, 0x6d, 0x6f, 0xef, 0x48, 0x22 } }, 3 }; // DEVPKEY_DeviceInterface_Enabled
++	const DEVPROPKEY instanceKey = { { 0x78c34fc8, 0x104a, 0x4aca, { 0x9e, 0xa4, 0x52, 0x4d, 0x52, 0x99, 0x6e, 0x57 } }, 256 }; // DEVPKEY_Device_InstanceId
++	const DEVPROPKEY arrivalKey = { { 0x83da6326, 0x97a6, 0x4088, { 0x94, 0x53, 0xa1, 0x92, 0x3f, 0x57, 0x3b, 0x29 } }, 102 }; // DEVPKEY_Device_LastArrivalDate
++
++	String path = info.identifier;
++	DEVPROPTYPE type = 0;
++	DEVPROP_BOOLEAN enabled = DEVPROP_FALSE;
++	auto askEnabled = [&]()
++	{
++		ULONG size = sizeof(enabled);
++		return CM_Get_Device_Interface_PropertyW(path.toWideCharPointer(), &enabledKey, &type, (PBYTE)&enabled, &size, 0);
++	};
++
++	CONFIGRET result = askEnabled();
++	// JUCE numbers the ports of one device: <path>, <path>-2, <path>-3
++	const String port = path.fromLastOccurrenceOf("-", false, false);
++	if (result != CR_SUCCESS && port.isNotEmpty() && port.containsOnly("0123456789"))
++	{
++		path = path.upToLastOccurrenceOf("-", false, false);
++		result = askEnabled();
++	}
++
++	if (result == CR_NO_SUCH_DEVICE_INTERFACE || (result == CR_SUCCESS && enabled == DEVPROP_FALSE)) return -1;
++	if (result != CR_SUCCESS) return 0;
++
++	WCHAR instance[MAX_DEVICE_ID_LEN + 1] = {};
++	ULONG size = sizeof(instance) - sizeof(WCHAR);
++	DEVINST node = 0;
++	FILETIME arrival = {};
++	if (CM_Get_Device_Interface_PropertyW(path.toWideCharPointer(), &instanceKey, &type, (PBYTE)instance, &size, 0) != CR_SUCCESS) return 0;
++	if (CM_Locate_DevNodeW(&node, instance, CM_LOCATE_DEVNODE_NORMAL) != CR_SUCCESS) return 0;
++	size = sizeof(arrival);
++	if (CM_Get_DevNode_PropertyW(node, &arrivalKey, &type, (PBYTE)&arrival, &size, 0) != CR_SUCCESS) return 0;
++	return ((int64)arrival.dwHighDateTime << 32) | arrival.dwLowDateTime;
++#else
++	ignoreUnused(info);
++	return 0;
++#endif
++}
++
++// The devices that are to be closed: gone, plugged in again since they were opened, or not opened by
++// Windows although they are used. The last ones get ten tries, another program may hold them for good.
++template <class Device>
++static Array<Device*> devicesToClose(const OwnedArray<Device>& devices, const Array<MidiDeviceInfo>& infos, std::map<String, int>& tries)
++{
++	Array<Device*> result;
++	for (auto& d : devices)
++	{
++		bool contains = false;
++		for (auto& i : infos)
++			if (i.identifier == d->id && pluggedInSince(i) == d->pluggedInSince) contains = true;
++
++		if (!contains || !d->openFailed()) tries.erase(d->id);
++		else if (++tries[d->id] <= 10) contains = false;
++
++		if (!contains) result.add(d);
++	}
++	return result;
++}
++
+ MIDIManager::MIDIManager()
+ {
+ 
+@@ -29,70 +103,33 @@ MIDIManager::~MIDIManager()
+ void MIDIManager::checkDevices()
+ {
+ 
+-	//INPUTS
+ 	Array<MidiDeviceInfo> inputInfos = MidiInput::getAvailableDevices();
+-	Array<MIDIInputDevice*> inputDevicesToRemove;
+-	for (auto& d : inputs)
+-	{
+-		bool contains = false;
+-		for (auto& i : inputInfos)
+-		{
+-			if (i.identifier == d->id)
+-			{
+-				contains = true;
+-				break;
+-			}
+-		}
+-
+-		if (!contains) inputDevicesToRemove.add(d);
+-	}
+-
+-	for (auto& d : inputDevicesToRemove)
+-	{
+-		removeInputDevice(d);
+-	}
+-
+-	for (auto& i : inputInfos)
+-	{
+-		addInputDeviceIfNotThere(i);
+-	}
+-
+-
+-	//OUTPUTS
+ 	Array<MidiDeviceInfo> outputInfos = MidiOutput::getAvailableDevices();
+-	Array<MIDIOutputDevice*> outputDevicesToRemove;
++	Array<MIDIInputDevice*> inputDevicesToRemove = devicesToClose(inputs, inputInfos, inputTries);
++	Array<MIDIOutputDevice*> outputDevicesToRemove = devicesToClose(outputs, outputInfos, outputTries);
+ 
+-	for (auto& d : outputs)
++	if (!inputDevicesToRemove.isEmpty() || !outputDevicesToRemove.isEmpty())
+ 	{
+-		bool contains = false;
+-		for (auto& i : outputInfos)
+-		{
+-			if (i.identifier == d->id)
+-			{
+-				contains = true;
+-				break;
+-			}
+-		}
+-
+-		if (!contains) outputDevicesToRemove.add(d);
+-	}
++		// Closing an input waits for the message it is handling, which may itself wait for this thread:
++		// then leave it to the next check, half a second later.
++		if (MIDIInputDevice::messagesInHandling > 0) return;
+ 
+-	for (auto& d : outputDevicesToRemove)
+-	{
+-		removeOutputDevice(d);
++		for (auto& d : inputDevicesToRemove) removeInputDevice(d);
++		for (auto& d : outputDevicesToRemove) removeOutputDevice(d);
++		return; // opened again by the next check: JUCE closes an input a moment later, Windows renews its list after that
+ 	}
+ 
+-
+-	for (auto& i : outputInfos)
+-	{
+-		addOutputDeviceIfNotThere(i);
+-	}
++	for (auto& i : inputInfos) addInputDeviceIfNotThere(i);
++	for (auto& i : outputInfos) addOutputDeviceIfNotThere(i);
+ }
+ 
+ void MIDIManager::addInputDeviceIfNotThere(const MidiDeviceInfo& info)
+ {
+ 	if (getInputDeviceWithID(info.identifier) != nullptr) return;
++	const int64 since = pluggedInSince(info);
++	if (since < 0) return;
+ 	MIDIInputDevice* d = new MIDIInputDevice(info);
++	d->pluggedInSince = since;
+ 	inputs.add(d);
+ 
+ 	NLOG("MIDI", "Device In Added : " << d->name << " (ID : " << d->id << ")");
+@@ -103,7 +140,10 @@ void MIDIManager::addInputDeviceIfNotThere(const MidiDeviceInfo& info)
+ void MIDIManager::addOutputDeviceIfNotThere(const MidiDeviceInfo& info)
+ {
+ 	if (getOutputDeviceWithID(info.identifier) != nullptr) return;
++	const int64 since = pluggedInSince(info);
++	if (since < 0) return;
+ 	MIDIOutputDevice* d = new MIDIOutputDevice(info);
++	d->pluggedInSince = since;
+ 	outputs.add(d);
+ 
+ 	NLOG("MIDI", "Device Out Added : " << d->name << " (ID : " << d->id << ")");
+@@ -128,7 +168,8 @@ void MIDIManager::removeOutputDevice(MIDIOutputDevice* d)
+ 	NLOG("MIDI", "Device Out Removed : " << d->name << " (ID : " << d->id << ")");
+ 
+ 	listeners.call(&Listener::midiDeviceOutRemoved, d);
+-	delete d;
++	// a pad of another controller may be lighting a button of this one right now, in its own thread
++	Timer::callAfterDelay(2000, [d]() { delete d; });
+ }
+ 
+ MIDIInputDevice* MIDIManager::getInputDeviceWithID(const String& id)
+diff --git a/Source/Common/MIDI/MIDIManager.h b/Source/Common/MIDI/MIDIManager.h
+index fd70a6e..2701d24 100644
+--- a/Source/Common/MIDI/MIDIManager.h
++++ b/Source/Common/MIDI/MIDIManager.h
+@@ -22,6 +22,7 @@ public:
+ 	OwnedArray<MIDIOutputDevice> outputs;
+ 
+ 	void checkDevices();
++	std::map<String, int> inputTries, outputTries; // of a used device that Windows does not open, by id
+ 	void addInputDeviceIfNotThere(const MidiDeviceInfo &info);
+ 	void addOutputDeviceIfNotThere(const MidiDeviceInfo& info);
+ 	void removeInputDevice(MIDIInputDevice * d);
+diff --git a/Source/Common/MIDI/ui/MIDIDeviceParameterUI.cpp b/Source/Common/MIDI/ui/MIDIDeviceParameterUI.cpp
+index 0ef5ce4..8bab1d5 100644
+--- a/Source/Common/MIDI/ui/MIDIDeviceParameterUI.cpp
++++ b/Source/Common/MIDI/ui/MIDIDeviceParameterUI.cpp
+@@ -41,10 +41,12 @@ void MIDIDeviceParameterUI::valueChanged(const var & /*value*/)
+ 
+ void MIDIDeviceParameterUI::midiDeviceInSelected(MIDIInputDevice * d)
+ {
++	if (d == nullptr) midiParam->ghostDeviceIn = midiParam->ghostDeviceNameIn = ""; // "Don't use input"
+ 	midiParam->setInputDevice(d);
+ }
+ 
+ void MIDIDeviceParameterUI::midiDeviceOutSelected(MIDIOutputDevice * d)
+ {
++	if (d == nullptr) midiParam->ghostDeviceOut = midiParam->ghostDeviceNameOut = ""; // "Don't use output"
+ 	midiParam->setOutputDevice(d);
+ }
+diff --git a/Source/Definitions/Interface/interfaces/midi/MIDIFeedback.cpp b/Source/Definitions/Interface/interfaces/midi/MIDIFeedback.cpp
+index 26be34e..59664a5 100644
+--- a/Source/Definitions/Interface/interfaces/midi/MIDIFeedback.cpp
++++ b/Source/Definitions/Interface/interfaces/midi/MIDIFeedback.cpp
+@@ -334,6 +334,7 @@ void MIDIFeedback::processFeedback(String address, var varValue, String origin,
+                 {
+                     inter->delayedValue.set(n, sendValue);
+                     ShowAsync::callLater(150, [this, n, sendChannel, sendPitch, sendValue, dev, logOutput](){
++                        if (inter->deviceParam->outputDevice != dev) return; // unplugged meanwhile
+                         if (inter->delayedValue.getReference(n) == sendValue) {
+                             inter->delayedValue.remove(n);
+                             if (logOutput) { LOG("send Note On chan " + String(sendChannel) + ", pitch " + String(sendPitch) + ", vel " + String(sendValue)); }
+@@ -358,6 +359,7 @@ void MIDIFeedback::processFeedback(String address, var varValue, String origin,
+                 {
+                     inter->delayedValue.set(n, sendValue);
+                     ShowAsync::callLater(150, [this, n, sendChannel, sendPitch, sendValue, dev, logOutput]() {
++                        if (inter->deviceParam->outputDevice != dev) return; // unplugged meanwhile
+                         if (inter->delayedValue.getReference(n) == sendValue) {
+                             inter->delayedValue.remove(n);
+                             if (logOutput) { LOG("send CC chan " + String(sendChannel) + ", number " + String(sendPitch) + ", val " + String(sendValue)); }
+@@ -383,6 +385,7 @@ void MIDIFeedback::processFeedback(String address, var varValue, String origin,
+                 {
+                     inter->delayedValue.set(n, sendValue);
+                     ShowAsync::callLater(150, [this, n, sendChannel, sendPitch, sendValue, dev, logOutput]() {
++                        if (inter->deviceParam->outputDevice != dev) return; // unplugged meanwhile
+                         if (inter->delayedValue.getReference(n) == sendValue) {
+                             inter->delayedValue.remove(n);
+                             if (logOutput) { LOG("send Pitch Wheel chan " + String(sendChannel) + ", val " + String(sendValue)); }
+diff --git a/Source/Definitions/Interface/interfaces/midi/MIDIInterface.cpp b/Source/Definitions/Interface/interfaces/midi/MIDIInterface.cpp
+index a695693..7798c97 100644
+--- a/Source/Definitions/Interface/interfaces/midi/MIDIInterface.cpp
++++ b/Source/Definitions/Interface/interfaces/midi/MIDIInterface.cpp
+@@ -75,7 +75,8 @@ void MIDIInterface::updateDevices()
+         {
+             outputDevice->open();
+             NLOG(niceName, "Now writing to MIDI Device : " << outputDevice->name);
+-            sendStartupBytes();
++            sendWholeState();
++            sendAgain.startTimer(2000);
+         }
+     }
+ }
+@@ -86,6 +87,10 @@ void MIDIInterface::onContainerParameterChangedInternal(Parameter* p)
+     {
+         updateDevices();
+     }
++    if (p == enabled && enabled->boolValue())
++    {
++        sendLastFeedbacks(); // they were not sent while it was off
++    }
+     if (p == numBytes) 
+     {
+         updateBytesParams();
+@@ -263,11 +268,42 @@ void MIDIInterface::midiStopReceived()
+ 
+ void MIDIInterface::feedback(String address, var value, String origin = "")
+ {
++    {
++        const ScopedLock lock(lastFeedbacksLock);
++        lastFeedbacks[value.isString() ? address + " text" : address] = { address, value, ++feedbackCount };
++    }
+     if (!enabled->boolValue()) return;  
+     bool logOutput = logOutgoingData->boolValue();
+     feedbackManager.feedback(address, value, origin, logOutput);
+ }
+ 
++void MIDIInterface::sendWholeState()
++{
++    sendStartupBytes();
++    sendLastFeedbacks();
++}
++
++void MIDIInterface::sendLastFeedbacks()
++{
++    if (outputDevice == nullptr || !enabled->boolValue()) return;
++    outputDevice->forgetSent();
++
++    // In the order they came: two of them may share one light. A pad may change one in the MIDI
++    // thread meanwhile; it is then the newest and goes last.
++    for (int64 sent = 0;;)
++    {
++        LastFeedback next;
++        {
++            const ScopedLock lock(lastFeedbacksLock);
++            for (auto& f : lastFeedbacks)
++                if (f.second.order > sent && (next.order == 0 || f.second.order < next.order)) next = f.second;
++        }
++        if (next.order == 0) break;
++        feedbackManager.feedback(next.address, next.value, "", logOutgoingData->boolValue());
++        sent = next.order;
++    }
++}
++
+ 
+ void MIDIInterface::updateBytesParams()
+ {
+diff --git a/Source/Definitions/Interface/interfaces/midi/MIDIInterface.h b/Source/Definitions/Interface/interfaces/midi/MIDIInterface.h
+index 8af494b..c891a9a 100644
+--- a/Source/Definitions/Interface/interfaces/midi/MIDIInterface.h
++++ b/Source/Definitions/Interface/interfaces/midi/MIDIInterface.h
+@@ -61,6 +61,12 @@ public:
+ 
+     void feedback(String address, var value, String origin);
+ 
++    // The last state of every feedback, also from the time without the controller. A controller that
++    // is plugged in again has lost its lights and gets them all (updateDevices), after the start
++    // sysex: at once, and once more when its own start is surely over.
++    void sendWholeState();
++    void sendLastFeedbacks();
++
+     String getTypeString() const override { return "MIDI"; }
+     static MIDIInterface* create(var params) { return new MIDIInterface(); };
+ 
+@@ -79,6 +85,21 @@ public:
+     void addClockListener(ClockListener* newListener) { clockListeners.add(newListener); }
+     void removeClockListener(ClockListener* listener) { clockListeners.remove(listener); }
+ 
++private:
++    struct LastFeedback { String address; var value; int64 order = 0; };
++    std::map<String, LastFeedback> lastFeedbacks; // by address, number and text apart
++    int64 feedbackCount = 0;
++    CriticalSection lastFeedbacksLock;
++
++    struct SendAgain : public Timer
++    {
++        SendAgain(MIDIInterface& i) : inter(i) {}
++        void timerCallback() override { stopTimer(); inter.sendWholeState(); }
++        MIDIInterface& inter;
++    };
++    SendAgain sendAgain{ *this };
++
++public:
+     std::array<uint8_t, 8> qf = { 0,0,0,0,0,0,0,0 };
+     uint8_t qfCycleMask = 0; // reset à chaque cycle complet
+     
