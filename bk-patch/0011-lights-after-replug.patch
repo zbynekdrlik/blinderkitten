@@ -216,7 +216,7 @@ index ee63b5d..9dd2e52 100644
  	String getTypeString() const override { return "MIDIDevice"; }
  
 diff --git a/Source/Common/MIDI/MIDIManager.cpp b/Source/Common/MIDI/MIDIManager.cpp
-index 16c71d2..6aadf89 100644
+index 16c71d2..337dfd7 100644
 --- a/Source/Common/MIDI/MIDIManager.cpp
 +++ b/Source/Common/MIDI/MIDIManager.cpp
 @@ -10,8 +10,82 @@
@@ -291,8 +291,8 @@ index 16c71d2..6aadf89 100644
 +		for (auto& i : infos)
 +			if (i.identifier == d->id && pluggedInSince(i) == d->pluggedInSince) contains = true;
 +
-+		if (!d->openFailed()) tries.erase(d->id);
-+		else if (contains && ++tries[d->id] <= 10) contains = false;
++		if (!contains || !d->openFailed()) tries.erase(d->id);
++		else if (++tries[d->id] <= 10) contains = false;
 +
 +		if (!contains) result.add(d);
 +	}
