@@ -388,7 +388,7 @@ jobs:
           python tools/test/bk_regress.py settings "$APPDATA/BlinderKitten/BlinderKitten.settings" --mcp
           python tools/test/bk_regress.py midi-quit run/patched/BlinderKitten.exe run/show.olga
 
-      - name: A controller plugged in while BK runs gets all its button lights (#61)
+      - name: The controller is unplugged and plugged in again, its buttons light up (#61)
         if: ${{ !cancelled() && steps.shows.outcome == 'success' }}
         shell: bash
         run: |

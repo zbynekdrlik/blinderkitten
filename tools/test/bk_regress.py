@@ -67,9 +67,9 @@ through tools/bk_scenes.py (#56).
 midi-quit closes BK while pads of a virtual MIDI controller are pressed; BK must exit with code 0
 (#30: the MIDI thread used panels that the close had already deleted).
 
-midi-replug plugs a virtual MIDI controller in while BK runs without it: every button light must come,
-also one that changed meanwhile, and once more after 2 s for a controller that is still starting (#61).
-Taking it away under BK cannot be done here: Windows lists a virtual port as long as BK holds it open.
+midi-replug takes a virtual MIDI controller away and gives it back while BK runs: every button light
+must come back, also one that changed meanwhile, and once more after 2 s for a controller that was
+still starting (#61).
 
 features checks bk-patch/0004 over MCP: a virtual button with the target type Stamp switches a stamp
 on and off (#20), and two sACN outputs to a host name arrive as two different E1.31 sources (#27).
@@ -78,7 +78,6 @@ thru adds three pass-through outputs to the main interface over MCP, each must s
 universe, also after the show is saved and BK is started again with it (#27).
 """
 import contextlib
-import faulthandler
 import itertools
 import json
 import os
@@ -553,16 +552,15 @@ class VirtualMidi:
             time.sleep(0.5)
         self.id = found
         print(f"virtual MIDI input {self.id}", flush=True)
-        self.heard, self.listener = [], None
+        self.heard = []
         if lights:
             self.out_id = self.interface_id(name, out=True)
             print(f"virtual MIDI output {self.out_id}", flush=True)
             self.dll.virtualMIDIGetData.argtypes = [ctypes.c_void_p, ctypes.c_char_p, ctypes.POINTER(ctypes.c_uint32)]
-            self.listener = threading.Thread(target=self.listen, daemon=True)
-            self.listener.start()
+            threading.Thread(target=self.listen, daemon=True).start()
 
     def listen(self):
-        while True:  # ends when the port is shut down
+        while True:  # ends with the process (midi_port)
             data, size = self.ct.create_string_buffer(65535), self.ct.c_uint32(65535)
             if not self.dll.virtualMIDIGetData(self.port, data, self.ct.byref(size)):
                 return
@@ -596,10 +594,13 @@ class VirtualMidi:
         return None
 
     def used_by(self, pid):
+        return pid in self.users()
+
+    def users(self):
         ids, size = (self.ct.c_uint64 * 32)(), self.ct.c_uint32(256)
         if not self.dll.virtualMIDIGetProcesses(self.port, ids, self.ct.byref(size)):
             raise SystemExit(f"virtualMIDIGetProcesses: error {self.ct.get_last_error()}")
-        return pid in ids[:size.value // 8]
+        return ids[:size.value // 8]
 
     def note(self, pitch, velocity):
         if not self.dll.virtualMIDISendData(self.port, bytes([0x90, pitch, velocity]), 3):
@@ -607,12 +608,6 @@ class VirtualMidi:
 
     def close(self):
         if self.port:
-            if self.listener:  # closing under a waiting read crashed Python (run 52966248824)
-                self.dll.virtualMIDIShutdown.argtypes = [self.ct.c_void_p]
-                self.dll.virtualMIDIShutdown(self.port)
-                self.listener.join(10)
-                if self.listener.is_alive():
-                    raise SystemExit("the virtual controller does not stop reading")
             self.dll.virtualMIDIClosePort(self.port)
         self.port = None
 
@@ -677,93 +672,157 @@ def midi_quit_check(exe, show, delays=(0.1, 0.2, 0.4, 0.8), timeout=60):
         midi.close()
 
 
+def listed_midi():
+    """The MIDI outputs a new process sees: one that runs on may keep an old list."""
+    code = ("import ctypes as c; m = c.WinDLL('winmm'); b = c.create_string_buffer(84); "
+            "print([m.midiOutGetDevCapsW(i, b, 84) or b.raw[8:72].decode('utf-16-le').split(chr(0))[0] "
+            "for i in range(m.midiOutGetNumDevs())])")
+    return subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=True).stdout.strip()
+
+
+def midi_port(name):
+    """The process behind Controller: tells on stdout, a JSON list a line, the device ids, the processes
+    that use the port and every note it hears."""
+    midi, users, told = VirtualMidi(name, lights=True), None, 0
+    print(json.dumps(["ids", midi.id, midi.out_id]), flush=True)
+    while True:
+        while told < len(midi.heard):
+            print(json.dumps(["note", *midi.heard[told]]), flush=True)
+            told += 1
+        if (now := midi.users()) != users:
+            users = now
+            print(json.dumps(["users", users]), flush=True)
+        time.sleep(0.02)
+
+
+class Controller:
+    """A virtual MIDI controller in a process of its own. close() ends the process, which is what pulling
+    the cable is for Windows: a port closed by the process that made it stays listed (run 52976700547)."""
+
+    def __init__(self, name):
+        self.heard, self.pids, self.id, self.out_id = [], [], None, None
+        self.proc = subprocess.Popen([sys.executable, os.path.abspath(__file__), "midi-port", name],
+                                     stdout=subprocess.PIPE, text=True)
+        self.reader = threading.Thread(target=self.read, daemon=True)
+        self.reader.start()
+        end = time.time() + 30
+        while self.out_id is None:
+            if self.proc.poll() is not None or time.time() > end:
+                raise SystemExit("the virtual controller did not start")
+            time.sleep(0.05)
+
+    def read(self):
+        for line in self.proc.stdout:
+            if not line.startswith("["):
+                print(line, end="", flush=True)
+                continue
+            kind, *rest = json.loads(line)
+            if kind == "ids":
+                self.id, self.out_id = rest
+            elif kind == "users":
+                self.pids = rest[0]
+            else:
+                self.heard.append(tuple(rest))
+
+    def used_by(self, pid):
+        return pid in self.pids
+
+    def close(self):
+        self.proc.kill()
+        self.proc.wait()
+        self.reader.join(10)
+
+
 def midi_replug_check(exe, show):
-    """0 = a controller that is plugged in while BK runs gets all its button lights (#61)."""
+    """0 = a controller that was unplugged and plugged in again gets all its button lights (#61)."""
     sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
     import bk_mcp
-    faulthandler.enable()
     name = "BK CI lights"
-    midi, proc = VirtualMidi(name, lights=True), None
-    ids = [midi.id, midi.out_id]
-    with open(show, encoding="utf-8") as f:
-        doc = json.load(f)
-    pads = next(i for i in doc["interfaces"]["items"] if i.get("niceName") == "APC mini mkII SNV")
-    pads["parameters"] = [p for p in pads["parameters"] if p["controlAddress"] not in ("/enabled", "/device")]
-    pads["parameters"].append({"value": ids, "controlAddress": "/device"})
-    midi_show = os.path.join(os.path.dirname(os.path.abspath(show)), "show_replug.olga")
-    with open(midi_show, "w", encoding="utf-8") as f:
-        json.dump(doc, f, ensure_ascii=False)
-    effects = []  # those with a button on page 1
-    for b in doc["virtualButton"]["items"]:
-        p = {x["controlAddress"]: x["value"] for x in b.get("parameters", [])}
-        if p.get("/targetType") == "Effect" and p.get("/pageNumber", 1) == 1 and p.get("/colNumber", 1):
-            effects.append(str(p.get("/targetID")))
-    socks = open_sockets()
-
-    def start_bk():
+    midi = Controller(name)
+    socks, proc = open_sockets(), None
+    try:
+        with open(show, encoding="utf-8") as f:
+            doc = json.load(f)
+        pads = next(i for i in doc["interfaces"]["items"] if i.get("niceName") == "APC mini mkII SNV")
+        pads["parameters"] = [p for p in pads["parameters"] if p["controlAddress"] not in ("/enabled", "/device")]
+        ids = [midi.id, midi.out_id]
+        pads["parameters"].append({"value": ids, "controlAddress": "/device"})
+        midi_show = os.path.join(os.path.dirname(os.path.abspath(show)), "show_replug.olga")
+        with open(midi_show, "w", encoding="utf-8") as f:
+            json.dump(doc, f, ensure_ascii=False)
+        effects = []  # those with a button on page 1
+        for b in doc["virtualButton"]["items"]:
+            p = {x["controlAddress"]: x["value"] for x in b.get("parameters", [])}
+            if p.get("/targetType") == "Effect" and p.get("/pageNumber", 1) == 1 and p.get("/colNumber", 1):
+                effects.append(p.get("/targetID"))
         proc = launch(exe, midi_show)
         wait_for_output(socks, proc)
         collect(socks, 8.0)
+
+        def lights():
+            return {note: (ch, vel) for _, ch, note, vel in midi.heard}
+        before = lights()
+        print(f"REPLUG: {len(before)} lights after the start, {len(midi.heard)} messages", flush=True)
+        if len(before) < 40:
+            raise SystemExit("BK sent too few lights to the virtual controller: the check proves nothing")
         with open(bk_mcp.default_token_file(), encoding="utf-8") as f:
             client = bk_mcp.Client(f.read().strip()).connect()
         manager = find(client, "Effect", address="/effect")["handle"]
         fx = next(i for i in client.call("organic_browse", {"scope": manager, "limit": 200})["items"]
-                  if i["name"].split(" ")[0] in effects)
-        return proc, lambda: client.call("organic_trigger",
-                                         {"handle": children(client, fx["handle"])["Start"]["handle"]})
+                  if i["name"].split(" ")[0] in [str(e) for e in effects])
+        trig = children(client, fx["handle"])
+        changed = {}
+        for button in ("Start", "Stop"):
+            client.call("organic_trigger", {"handle": trig[button]["handle"]})
+            collect(socks, 2.0)
+            if button == "Start":
+                changed = {n: v for n, v in lights().items() if before.get(n) != v}
+        print(f"REPLUG: effect {fx['name']} lights {changed}", flush=True)
+        if not changed or lights() != before:
+            raise SystemExit("the button of the effect does not follow it: the check proves nothing")
 
-    def lights():
-        return {note: (ch, vel) for _, ch, note, vel in midi.heard}
+        interfaces = find(client, "Interfaces", address="/interfaces")["handle"]
+        desk = children(client, interfaces)["APC mini mkII SNV"]["handle"]
 
-    try:
-        # the right lights: those BK sends to a controller that is there from the start
-        proc, start_effect = start_bk()
-        before = lights()
-        start_effect()
-        collect(socks, 3.0)
-        want = lights()
-        changed = {n for n in want if before.get(n) != want[n]}
-        print(f"REPLUG: {len(want)} lights with the controller there from the start, "
-              f"the effect changes {sorted(changed)}", flush=True)
-        if len(before) < 40 or not changed:
-            raise SystemExit("too few lights, or none follows the effect: the check proves nothing")
-        proc.kill()
-        proc.wait()
-        midi.close()
-        end = time.time() + 20
-        while midi.interface_id(name) or midi.interface_id(name, out=True):
-            if time.time() > end:
-                raise SystemExit("Windows still lists the unplugged controller: the check proves nothing")
-            time.sleep(0.5)
+        def held():
+            """The devices (in, out) BK uses, "" = none."""
+            return list(children(client, desk)["Device"]["value"])
 
-        proc, start_effect = start_bk()
-        start_effect()
-        collect(socks, 2.0)
-        midi = VirtualMidi(name, lights=True)
-        if [midi.id, midi.out_id] != ids:
-            raise SystemExit("the controller came back as another device: the check proves nothing")
-        end = time.time() + 10
-        while not midi.used_by(proc.pid):
-            if proc.poll() is not None or time.time() > end:
-                bk_state(proc, "midi-replug")
-                raise SystemExit("BK does not open the controller that was plugged in")
-            collect(socks, 0.02)
-        back = time.time()
-        collect(socks, 5.0)
-        if proc.poll() is not None:
-            raise SystemExit(f"BK exited with code {proc.returncode:#x} when the controller was plugged in")
-        heard = [(t - back, *n) for t, *n in midi.heard]
-        wrong = lights_wrong(want, heard, changed)
-        print(f"REPLUG: {len(heard)} messages after it was plugged in, {len(wrong)} lights wrong", flush=True)
-        if wrong:
-            raise SystemExit("the buttons do not light up again: " + "; ".join(wrong[:6]))
+        for turn in (1, 2):  # the second time is the operator's second loose contact
+            midi.close()
+            end = time.time() + 20
+            while held() != ["", ""]:
+                if time.time() > end:
+                    raise SystemExit(f"BK still holds {held()} 20 s after the controller was unplugged, "
+                                     f"Windows lists {listed_midi()}")
+                collect(socks, 0.2)
+            client.call("organic_trigger", {"handle": trig["Start" if turn == 1 else "Stop"]["handle"]})
+            collect(socks, 1.0)
+            midi = Controller(name)
+            if [midi.id, midi.out_id] != ids:
+                raise SystemExit("the virtual controller came back as another device: the check proves nothing")
+            back = time.time()
+            end = back + 10
+            while not midi.used_by(proc.pid) and time.time() < end:
+                collect(socks, 0.02)
+            if not midi.used_by(proc.pid):
+                raise SystemExit(f"BK does not open the controller that came back, it holds {held()}")
+            back = time.time()
+            collect(socks, 5.0)
+            if proc.poll() is not None:
+                raise SystemExit(f"BK exited with code {proc.returncode:#x} while the controller was unplugged")
+            heard = [(t - back, *n) for t, *n in midi.heard]
+            wrong = lights_wrong({**before, **changed} if turn == 1 else before, heard, set(changed))
+            print(f"REPLUG {turn}: {len(heard)} messages after the return, {len(wrong)} lights wrong", flush=True)
+            if wrong:
+                raise SystemExit("the buttons do not light up again: " + "; ".join(wrong[:6]))
         return 0
     finally:
         if proc and proc.poll() is None:
             proc.kill()
             proc.wait()
-        for _, sock in socks:
-            sock.close()
+        for _, s in socks:
+            s.close()
         midi.close()
 
 
@@ -1840,6 +1899,8 @@ def main(argv):
         return live_check(argv[1], argv[2])
     if cmd == "midi-quit":
         return midi_quit_check(argv[1], argv[2])
+    if cmd == "midi-port":
+        return midi_port(argv[1])
     if cmd == "midi-replug":
         return midi_replug_check(argv[1], argv[2])
     if cmd == "chase":
