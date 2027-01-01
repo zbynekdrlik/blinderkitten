@@ -18,6 +18,7 @@ unpatched build and once with ours, then compare the two recordings.
     bk_regress.py glide <BlinderKitten.exe> <show.olga>
     bk_regress.py midi-quit <BlinderKitten.exe> <show.olga>
     bk_regress.py midi-replug <BlinderKitten.exe> <show.olga>
+    bk_regress.py priority <BlinderKitten.exe> <show.olga>
     bk_regress.py live <BlinderKitten.exe> <show.olga>
     bk_regress.py features <BlinderKitten.exe> <show.olga>
     bk_regress.py thru <BlinderKitten.exe> <show.olga> <out.olga>
@@ -71,6 +72,9 @@ midi-replug takes a virtual MIDI controller away and gives it back while BK runs
 must come back, also one that changed meanwhile, and once more after 2 s for a controller that was
 still starting (#61). A pad works again too, and a show saved while the controller is away keeps it.
 All of it once more with a second controller that stays: Windows then keeps its old list for BK.
+
+priority sets the class RealTime on the running BK from outside, as Windows' MIDI driver wdmaud2.drv does
+from inside when BK opens a controller: BK must stay at AboveNormal, below Arena (#65).
 
 features checks bk-patch/0004 over MCP: a virtual button with the target type Stamp switches a stamp
 on and off (#20), and two sACN outputs to a host name arrive as two different E1.31 sources (#27).
@@ -742,6 +746,34 @@ class Controller:
         self.proc.kill()
         self.proc.wait()
         self.reader.join(10)
+
+
+def priority_check(exe, show):
+    """0 = BK runs at AboveNormal and stays there when something sets RealTime (#65)."""
+    import ctypes
+    from ctypes import wintypes
+    above_normal, realtime = 0x8000, 0x100
+    k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    k32.GetPriorityClass.argtypes = [wintypes.HANDLE]
+    k32.SetPriorityClass.argtypes = [wintypes.HANDLE, wintypes.DWORD]
+    socks, proc = open_sockets(), None
+    try:
+        proc = launch(exe, show)
+        wait_for_output(socks, proc)
+        handle = int(proc._handle)
+        started = k32.GetPriorityClass(handle)
+        accepted = k32.SetPriorityClass(handle, realtime)
+        collect(socks, 1.0)
+        after = k32.GetPriorityClass(handle)
+        print(f"PRIORITY: 0x{started:x} after the start, 0x{after:x} after RealTime was set "
+              f"(the call returned {accepted}); wanted 0x{above_normal:x}", flush=True)
+        return 0 if started == after == above_normal else 1
+    finally:
+        if proc:
+            proc.kill()
+            proc.wait()
+        for _, s in socks:
+            s.close()
 
 
 def midi_replug_check(exe, show):
@@ -1946,6 +1978,8 @@ def main(argv):
         return midi_quit_check(argv[1], argv[2])
     if cmd == "midi-port":
         return midi_port(argv[1])
+    if cmd == "priority":
+        return priority_check(argv[1], argv[2])
     if cmd == "midi-replug":
         return midi_replug_check(argv[1], argv[2])
     if cmd == "chase":

@@ -358,6 +358,15 @@ jobs:
           python tools/test/bk_regress.py chase run/patched/BlinderKitten.exe run/show.olga 11.5
           python tools/test/bk_regress.py chase run/patched/BlinderKitten.exe run/show.olga 1 given
 
+      # Windows' MIDI driver sets the whole process to RealTime when BK opens a controller (#65)
+      - name: BK stays at the priority AboveNormal, whoever raises it (#65)
+        if: ${{ !cancelled() && steps.shows.outcome == 'success' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          python tools/test/bk_regress.py settings "$APPDATA/BlinderKitten/BlinderKitten.settings" --mcp
+          python tools/test/bk_regress.py priority run/patched/BlinderKitten.exe run/show.olga
+
       - name: Virtual MIDI driver (loopMIDI)
         if: ${{ !cancelled() && steps.shows.outcome == 'success' }}
         shell: pwsh
