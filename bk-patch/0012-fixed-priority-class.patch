@@ -1,8 +1,8 @@
 diff --git a/Source/Main.cpp b/Source/Main.cpp
-index bc4e9c6..1edf716 100644
+index bc4e9c6..e98f0cb 100644
 --- a/Source/Main.cpp
 +++ b/Source/Main.cpp
-@@ -3,6 +3,28 @@
+@@ -3,6 +3,30 @@
  #include "BKEngine.h"
  #include "MainComponent.h"
  
@@ -13,7 +13,8 @@ index bc4e9c6..1edf716 100644
 +
 +// Windows' MIDI driver (wdmaud2.drv) sets the whole process to RealTime, above everything else on the PC, each time a
 +// controller is opened. In a job with a fixed class Windows ignores that, and programs started from here stay outside it.
-+static void holdPriorityClass()
++// Returns Windows' error code, 0 = held.
++static DWORD holdPriorityClass()
 +{
 +	JOBOBJECT_EXTENDED_LIMIT_INFORMATION limits = {};
 +	limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_PRIORITY_CLASS | JOB_OBJECT_LIMIT_SILENT_BREAKAWAY_OK;
@@ -23,21 +24,27 @@ index bc4e9c6..1edf716 100644
 +	const bool held = job != nullptr
 +		&& SetInformationJobObject(job, JobObjectExtendedLimitInformation, &limits, sizeof(limits))
 +		&& AssignProcessToJobObject(job, GetCurrentProcess());
-+	if (!held) LOGWARNING("The priority class could not be fixed, Windows error " << (int)GetLastError());
++	const DWORD error = held ? 0 : GetLastError();
 +	if (job != nullptr) CloseHandle(job); // the job lives as long as its process
++	return error;
 +}
 +#endif
 +
  //==============================================================================
  
  BlinderKittenApplication::BlinderKittenApplication() :
-@@ -14,6 +36,9 @@ BlinderKittenApplication::BlinderKittenApplication() :
+@@ -14,7 +38,14 @@ BlinderKittenApplication::BlinderKittenApplication() :
  
  void BlinderKittenApplication::initialiseInternal(const String &)
  {
 +#if JUCE_WINDOWS
-+	holdPriorityClass();
++	const DWORD priorityError = holdPriorityClass(); // before the engine opens a controller
 +#endif
  	engine.reset(new BKEngine());
++#if JUCE_WINDOWS
++	// the engine brings the log
++	if (priorityError != 0) LOGWARNING("The priority class could not be fixed, Windows error " << (int)priorityError);
++#endif
  
  	//Call after engine init
+ 	AppUpdater::getInstance()->setURLs("https://blinderkitten.lighting/update.json", "https://blinderkitten.lighting/installs/", "BlinderKitten");
