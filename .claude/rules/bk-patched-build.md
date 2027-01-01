@@ -20,6 +20,10 @@ paths:
   (loopback copy), proves no blink at start, starts BK with MCP 10 times, and creates/removes an
   effect over MCP. Test-only changes: `gh workflow run bk-build.yml --ref dev -f artifacts_run=<run>`
   reuses the builds of an earlier run (saves ~50 min); the job needs `permissions: actions: read`.
+- **Priority (#65, patch 0012).** Windows' MIDI driver `wdmaud2.drv` sets the whole process to RealTime, on a thread of its
+  own, each time a controller is opened (start and replug). Lowering the class once does not last; BK therefore sits in a
+  Windows job with the fixed class AboveNormal (Arena runs at High). To find who changes a process's class, break on
+  `ntdll!NtSetInformationProcess`: Windows 11 uses information class 108 for it, not 18.
 - **MIDI replug (#61, patch 0011).** A process that holds a MIDI device open keeps winmm's old device list, so an
   unplugged controller stays listed for it; the device manager (`DEVPKEY_DeviceInterface_Enabled`) tells the truth.
   A virtual port (teVirtualMIDI) closed inside its own process stays listed too: end the process to "unplug" it.
